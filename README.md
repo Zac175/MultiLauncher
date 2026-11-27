@@ -38,15 +38,18 @@ with Windows 10 and 11.
 
 1. Double-click `MultiLauncher.exe`.
 2. In Battle.net, turn on **Settings > App > "Allow multiple instances of
-   Battle.net"**. The *Setup status* box in MultiLauncher checks this for you,
-   and **Enable multi-instance help** shows where it is. While you are there,
+   Battle.net"**. The *Setup* list in the bottom-left corner of MultiLauncher
+   checks this for you; click a line there for help. While you are in Battle.net,
    untick **"Launch Battle.net when you start your computer"** so MultiLauncher
    is the only thing that opens it.
-3. Add your accounts with **Add...** and pick how each one signs in (see below).
-   If Battle.net already remembers some accounts, **Import from B.net** adds
-   them in one click.
-4. Tick **Run at Windows login** if you want that, then **Save**.
-5. Click **Launch now** to try it.
+3. Add your accounts with **Add account** and pick how each one signs in (see
+   below). If Battle.net already remembers some accounts, **Import from
+   Battle.net** adds them in one click.
+4. Under **Options**, tick **Run at Windows login** if you want that.
+5. Click **Launch all** to try it. A "Ready check" window ticks each account off
+   as its launcher comes up.
+
+Changes are saved as you make them. There is no Save button.
 
 ---
 
@@ -102,7 +105,7 @@ How it is protected:
   clipboard only for that paste, is marked so Windows keeps it out of clipboard
   history (Win+V) and does not sync it to other devices, and is cleared straight
   after. **Fast mode** does not use the clipboard at all.
-- **Hide emails in this window** shows shortened emails (`j***@g***.com`) in the
+- **Hide emails** shows shortened emails (`j***@g***.com`) in the
   account list and keeps them out of the edit window, for when your screen is
   being shared.
 
@@ -137,10 +140,11 @@ left byte for byte as it was.
 
 ## Settings
 
-**Battle.net location**: path to `Battle.net.exe`. Found automatically; use
-**Browse...** if it is somewhere unusual.
+The window has four sections, listed on the left.
 
 **Accounts**: launched top to bottom. The first one is your default afterwards.
+Each row has buttons to move it up or down, edit it, or remove it.
+*Hide emails* is at the bottom.
 
 **Timing**
 
@@ -148,22 +152,30 @@ left byte for byte as it was.
   only. Default 10 seconds.
 - *Between each account*: gap between one launcher and the next. Default 5
   seconds. Raise it on a slow disk if launchers sign into the wrong account.
-- *Max login-page wait (typed)*: the longest to wait for a login page to be ready.
+- *Longest wait for a login page*: for typed sign-ins, the longest to wait for a login page to be ready.
   It acts as soon as the page is ready, so this is a limit, not a delay.
   Default 20 seconds.
 
 **Options**
 
+- *Battle.net location*: path to `Battle.net.exe`. Found automatically; use
+  **Browse** if it is somewhere unusual.
 - *Close open launchers before starting*
 - *Do nothing if Battle.net is already running*
 - *Restore my main account as default when done*
 - *Run at Windows login*: adds a per-user startup entry. No admin rights needed.
-- *Fast mode: no-focus login, all accounts at once*: typed sign-ins are entered
-  without bringing each window to the front, so all accounts sign in together.
-- *Hide emails in this window*
+- *Fast mode*: typed sign-ins are entered without bringing each window to the
+  front, so all accounts sign in together.
+- *Look*: dark (the default) or light.
+- **Undo B.net changes** puts Battle.net's own settings file back to an earlier
+  copy.
+- **Clean up old versions** removes leftovers from older versions (see below).
+  The version you are running is shown next to it.
 
-**Desktop shortcut**: makes a "MultiLauncher - launch all" shortcut that closes
-open launchers and reopens every account.
+**Log**: what the last run did, and a button to open the data folder.
+
+**Desktop shortcut** (on the Accounts section): makes a "MultiLauncher - launch
+all" shortcut that closes open launchers and reopens every account.
 
 Command line: `MultiLauncher.exe --launch` does the same as the shortcut,
 `--startup` is the quiet run used at Windows login.
@@ -177,9 +189,9 @@ off. Turn it on in Battle.net > Settings > App.
 
 **All launchers signed into the same account.** Raise *Between each account*.
 
-**A typed account did not sign in.** Open the log folder and read `launch.log`.
-It lists what was on the login page at each step. Check the password, and raise
-*Max login-page wait* on a slow PC.
+**A typed account did not sign in.** Open the **Log** section. It lists what was
+on the login page at each step. Check the password, and raise *Longest wait for
+a login page* on a slow PC.
 
 **The log says "the login window is not in front - NOT typing".** Something else
 took the keyboard while it was signing in. It tries three times. Run it again
@@ -206,19 +218,30 @@ Blizzard's current terms yourself.
 
 ## Uninstall
 
-Untick **Run at Windows login** and **Save**, delete the desktop shortcut if you
+Untick **Run at Windows login**, delete the desktop shortcut if you
 made one, delete `MultiLauncher.exe`, and delete the `%LOCALAPPDATA%\MultiLauncher`
 folder.
 
 ---
 
-## Coming from Battalion
+## Coming from Battalion, and tidying up old copies
 
 This app used to be called Battalion. The first time MultiLauncher runs it brings
-your accounts and settings over and encrypts the emails. The old Battalion folder
-kept emails in readable text (settings, logs and copies of Battle.net's settings
-file), so MultiLauncher offers to delete it, together with the old startup entry
-and desktop shortcut.
+your accounts and settings over and encrypts the emails.
+
+It then offers to clean up what older versions left behind (also under
+**Options > Clean up old versions**):
+
+- `Battalion.exe`, its `.config` file and its shortcuts
+- spare copies of MultiLauncher in the same folder as the one you are running
+  (if the spare one you started is the newer build, it takes the place of
+  `MultiLauncher.exe` and removes itself)
+- the old Battalion settings folder, which kept emails in readable text
+- Battalion's entry in Windows startup (MultiLauncher takes its place)
+
+Programs and shortcuts go to the Recycle Bin. The old settings folder is deleted
+for good. A file is only treated as one of these when its own version details
+say it is Battalion or MultiLauncher; nothing else is touched.
 
 ---
 
@@ -238,6 +261,20 @@ bash source/tests/run.sh --engine   # also runs the launch engine against a fake
 On Windows, compile `source/src/*.cs` as a Windows application with any C#
 compiler that targets .NET Framework 4.8, referencing `System.Windows.Forms`,
 `System.Drawing`, `System.Security`, `System.Xml` and `Accessibility`.
+
+### Putting out a new version
+
+1. Raise the version in `source/src/AppPaths.cs` (`Version`) and in
+   `source/build/app.rc`.
+2. Add the new version at the top of [`CHANGELOG.md`](CHANGELOG.md), in the same
+   shape as the entries there (a `# MultiLauncher 1.2.3: Title` line, the date on
+   its own line, then `## Added` / `## Changed` / `## Fixed` lists).
+3. Build, copy `source/dist/MultiLauncher.exe` over the one at the top of the
+   repository, commit and push.
+
+There is no release step. The download on https://zac175.github.io/ is the exe
+on the main branch, and the version and its notes are read from `CHANGELOG.md`,
+so the site follows a push by itself within a few minutes.
 
 The app's name is set in one place: `AppName` in `source/src/AppPaths.cs` (plus
 `NAME` in `build.sh` and the strings in `source/build/app.rc`).

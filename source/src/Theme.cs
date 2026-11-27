@@ -1,138 +1,283 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace MultiLauncher
 {
-    /// <summary>Applies a dark colour scheme to a WinForms form and all its controls,
-    /// including the title bar (via DWM) and the ListView header (owner-drawn).</summary>
+    /// <summary>The small pictures the app draws itself (no image files).</summary>
+    internal enum Glyph { None, Tick, Dash, Bang, Up, Down, Edit, Remove, Busy }
+
+    /// <summary>
+    /// The app's look: flat greys, one-pixel lines, square corners, a gold title, green
+    /// for "ready". Two palettes, dark (the default) and light. Every colour, font and
+    /// size the windows use comes from here, and every size goes through <see cref="S"/>
+    /// so the windows are the right size at any Windows display scale.
+    /// </summary>
     internal static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(32, 32, 34);
-        public static readonly Color Surface = Color.FromArgb(45, 45, 48);
-        public static readonly Color Text = Color.FromArgb(236, 236, 236);
-        public static readonly Color SubText = Color.FromArgb(176, 176, 178);
-        public static readonly Color Accent = Color.FromArgb(84, 150, 236);
-        public static readonly Color Border = Color.FromArgb(64, 64, 68);
-        public static readonly Color OkColor = Color.FromArgb(88, 200, 130);
-        public static readonly Color BadColor = Color.FromArgb(240, 110, 110);
-        public static readonly Color WarnColor = Color.FromArgb(224, 184, 96);
+        public static bool Light { get; private set; }
 
-        private static readonly Color TitleBlue = Color.FromArgb(30, 70, 150); // original header colour
+        public static Color Ground, Sunk, Raised, Field, Btn, BtnHover, Line, Text, Dim,
+                            Title, Gold, Ready, ReadyInk, SelWash, SelLine, Rust, Bad;
+
+        public static Font Body, Small, Bold, TitleFont, Mono;
+
+        private static float _scale = 1f;
+        private static bool _ready;
+
+        /// <summary>Pick the palette. Called once at start and again when the user switches.</summary>
+        public static void Use(bool light)
+        {
+            Light = light;
+            if (!light)
+            {
+                Ground = Hex(0x1c1c1c); Sunk = Hex(0x181818); Raised = Hex(0x262626); Field = Hex(0x292929);
+                Btn = Hex(0x2a2a2a); BtnHover = Hex(0x373737); Line = Hex(0x000000);
+                Text = Hex(0xe6e6e6); Dim = Hex(0x999999);
+                Title = Hex(0xffd100); Gold = Hex(0xd9a640);
+                Ready = Hex(0x80cc80); ReadyInk = Hex(0x1c1c1c); SelWash = Hex(0x263626); SelLine = Hex(0x599e59);
+                Rust = Hex(0xff9933); Bad = Hex(0xff4d4d);
+            }
+            else
+            {
+                Ground = Hex(0xf2f2f2); Sunk = Hex(0xe4e4e4); Raised = Hex(0xffffff); Field = Hex(0xffffff);
+                Btn = Hex(0xfafafa); BtnHover = Hex(0xececec); Line = Hex(0xa6a6a6);
+                Text = Hex(0x1c1c1c); Dim = Hex(0x5c5c5c);
+                Title = Hex(0x7a5600); Gold = Hex(0x8a6100);
+                Ready = Hex(0x2e7d32); ReadyInk = Hex(0xffffff); SelWash = Hex(0xdcefdc); SelLine = Hex(0x3c8a3c);
+                Rust = Hex(0xb45309); Bad = Hex(0xc62828);
+            }
+
+            if (!_ready)
+            {
+                _ready = true;
+                try
+                {
+                    using (var g = Graphics.FromHwnd(IntPtr.Zero)) _scale = Math.Max(1f, g.DpiX / 96f);
+                }
+                catch { _scale = 1f; }
+                Body = new Font("Segoe UI", 9.75f);
+                Small = new Font("Segoe UI", 9f);
+                Bold = new Font("Segoe UI", 9.75f, FontStyle.Bold);
+                TitleFont = new Font("Segoe UI Semibold", 16.5f);
+                Mono = new Font("Consolas", 9f);
+            }
+        }
+
+        private static Color Hex(int rgb)
+        {
+            return Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        }
+
+        /// <summary>A size in pixels at 100% display scale -> pixels on this display.</summary>
+        public static int S(int px)
+        {
+            return (int)Math.Round(px * _scale);
+        }
+
+        // ---- windows ----------------------------------------------------------
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
-        private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-        public static void Apply(Form f)
+        // The app's own icon, taken from the exe itself (the same one Explorer and the
+        // taskbar show): once as the window's icon, once at the small title-bar size.
+        private static bool _iconTried;
+        private static Icon _appIcon;
+        private static IntPtr _iconSmall;
+
+        private static void LoadIcon()
         {
-            f.BackColor = Back;
-            f.ForeColor = Text;
-            foreach (Control c in f.Controls) StyleRecursive(c);
-            if (f.IsHandleCreated) DarkTitleBar(f);
-            f.HandleCreated += (s, e) => DarkTitleBar(f);
+            if (_iconTried) return;
+            _iconTried = true;
+            try
+            {
+                var large = new IntPtr[1];
+                var small = new IntPtr[1];
+                ExtractIconEx(AppPaths.ExePath, 0, large, small, 1);
+                _iconSmall = small[0];
+                if (large[0] != IntPtr.Zero) _appIcon = Icon.FromHandle(large[0]);
+            }
+            catch { }
+            if (_appIcon == null)
+            {
+                try { _appIcon = Icon.ExtractAssociatedIcon(AppPaths.ExePath); } catch { }
+            }
         }
 
-        private static void DarkTitleBar(Form f)
+        /// <summary>Give a window the app's ground colour, font, icon and title bar.</summary>
+        public static void ApplyWindow(Form f)
+        {
+            f.BackColor = Ground;
+            f.ForeColor = Text;
+            f.Font = Body;
+
+            // Without this a window shows the stock Windows Forms icon. Windows Forms sets
+            // its own icons just after the window is created, so the sharp small one is
+            // put in place once the window has loaded.
+            LoadIcon();
+            if (_appIcon != null)
+            {
+                try { f.Icon = _appIcon; } catch { }
+            }
+
+            if (f.IsHandleCreated) { Chrome(f); SmallIcon(f); }
+            else
+            {
+                f.HandleCreated += (s, e) => Chrome(f);
+                f.Load += (s, e) => SmallIcon(f);
+            }
+        }
+
+        private static void SmallIcon(Form f)
+        {
+            if (_iconSmall == IntPtr.Zero) return;
+            try { SendMessage(f.Handle, 0x0080, (IntPtr)0, _iconSmall); } catch { }   // WM_SETICON, ICON_SMALL
+        }
+
+        /// <summary>Title bar in the app's colours (Windows 11; dark/light on Windows 10).</summary>
+        public static void Chrome(Form f)
         {
             try
             {
-                int on = 1;
-                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 20H1+/Win11); 19 = older builds.
-                DwmSetWindowAttribute(f.Handle, 20, ref on, 4);
-                DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
+                int dark = Light ? 0 : 1;
+                DwmSetWindowAttribute(f.Handle, 20, ref dark, 4);   // DWMWA_USE_IMMERSIVE_DARK_MODE
+                DwmSetWindowAttribute(f.Handle, 19, ref dark, 4);   // the same, older Windows 10 builds
+                int caption = ColorRef(Sunk), text = ColorRef(Text), border = ColorRef(Line);
+                DwmSetWindowAttribute(f.Handle, 35, ref caption, 4); // DWMWA_CAPTION_COLOR
+                DwmSetWindowAttribute(f.Handle, 36, ref text, 4);    // DWMWA_TEXT_COLOR
+                DwmSetWindowAttribute(f.Handle, 34, ref border, 4);  // DWMWA_BORDER_COLOR
             }
             catch { }
         }
 
-        private static void StyleRecursive(Control c)
+        private static int ColorRef(Color c)
         {
-            Style(c);
-            foreach (Control k in c.Controls) StyleRecursive(k);
+            return c.R | (c.G << 8) | (c.B << 16);
         }
 
-        private static void Style(Control c)
+        // ---- standard controls that are kept -------------------------------------
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
+
+        public static void StyleInput(TextBox t)
         {
-            if (c is TextBox)
-            {
-                var t = (TextBox)c;
-                t.BackColor = Surface; t.ForeColor = Text; t.BorderStyle = BorderStyle.FixedSingle;
-            }
-            else if (c is NumericUpDown)
-            {
-                var n = (NumericUpDown)c;
-                n.BackColor = Surface; n.ForeColor = Text; n.BorderStyle = BorderStyle.FixedSingle;
-            }
-            else if (c is Button)
-            {
-                var b = (Button)c;
-                b.BackColor = Surface; b.ForeColor = Text;
-                b.FlatStyle = FlatStyle.Flat;
-                b.FlatAppearance.BorderColor = Border;
-                b.FlatAppearance.BorderSize = 1;
-                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(60, 60, 66);
-                b.FlatAppearance.MouseDownBackColor = Color.FromArgb(72, 72, 78);
-            }
-            else if (c is CheckBox || c is RadioButton)
-            {
-                c.BackColor = Back; c.ForeColor = Text;
-            }
-            else if (c is GroupBox)
-            {
-                c.BackColor = Back; c.ForeColor = Text;
-                ((GroupBox)c).FlatStyle = FlatStyle.Flat;
-            }
-            else if (c is Label)
-            {
-                c.BackColor = Back;
-                if (c.ForeColor == TitleBlue) c.ForeColor = Accent;
-                else if (c.ForeColor == Color.DimGray || c.ForeColor == SystemColors.GrayText) c.ForeColor = SubText;
-                else c.ForeColor = Text;
-            }
-            else if (c is ListView)
-            {
-                DarkListView((ListView)c);
-            }
-            else if (c is ProgressBar)
-            {
-                // leave the system-themed progress bar; it reads fine on dark.
-            }
-            else
-            {
-                c.BackColor = Back; c.ForeColor = Text;
-            }
+            t.BackColor = Field; t.ForeColor = Text; t.BorderStyle = BorderStyle.FixedSingle; t.Font = Body;
+            Scrollbars(t);
         }
 
-        private static void DarkListView(ListView lv)
+        /// <summary>Scroll bars that match the look (dark ones in dark mode).</summary>
+        public static void Scrollbars(Control c)
         {
-            lv.BackColor = Surface;
-            lv.ForeColor = Text;
-            lv.BorderStyle = BorderStyle.FixedSingle;
-            try { SetWindowTheme(lv.Handle, "DarkMode_Explorer", null); } catch { }
-
-            lv.OwnerDraw = true;
-            lv.DrawColumnHeader += (s, e) =>
+            EventHandler set = (s, e) =>
             {
-                using (var b = new SolidBrush(Surface)) e.Graphics.FillRectangle(b, e.Bounds);
-                using (var p = new Pen(Border))
+                try { SetWindowTheme(c.Handle, Light ? "Explorer" : "DarkMode_Explorer", null); } catch { }
+            };
+            if (c.IsHandleCreated) set(c, EventArgs.Empty);
+            else c.HandleCreated += set;
+        }
+
+        public static Label MakeLabel(string text, Font font, Color color)
+        {
+            return new Label { Text = text, Font = font, ForeColor = color, BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false };
+        }
+
+        // ---- drawing -------------------------------------------------------------
+
+        public static void Fill(Graphics g, Rectangle r, Color c)
+        {
+            using (var b = new SolidBrush(c)) g.FillRectangle(b, r);
+        }
+
+        /// <summary>A one-pixel frame just inside a rectangle.</summary>
+        public static void Frame(Graphics g, Rectangle r, Color c)
+        {
+            using (var p = new Pen(c)) g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
+        }
+
+        public static void DrawText(Graphics g, string s, Font f, Rectangle r, Color c, bool right = false, bool center = false)
+        {
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+            if (right) flags |= TextFormatFlags.Right;
+            else if (center) flags |= TextFormatFlags.HorizontalCenter;
+            TextRenderer.DrawText(g, s ?? "", f, r, c, flags);
+        }
+
+        public static int TextWidth(string s, Font f)
+        {
+            return TextRenderer.MeasureText(s ?? "", f, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+        }
+
+        /// <summary>Draw one of the small pictures, centred in a box. Each is laid out on a
+        /// 16-unit square and scaled to the box.</summary>
+        public static void DrawGlyph(Graphics g, Glyph kind, Rectangle box, Color c, float turn = 0f)
+        {
+            if (kind == Glyph.None) return;
+            int side = Math.Min(box.Width, box.Height);
+            float u = side / 16f;
+            float ox = box.X + (box.Width - side) / 2f, oy = box.Y + (box.Height - side) / 2f;
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            try
+            {
+                using (var p = new Pen(c, Math.Max(1.4f, 1.8f * u)))
                 {
-                    e.Graphics.DrawLine(p, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom);
-                    e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                    p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+                    switch (kind)
+                    {
+                        case Glyph.Tick:
+                            g.DrawLines(p, Pts(ox, oy, u, 3, 8.5f, 6.2f, 11.7f, 13, 4.6f));
+                            break;
+                        case Glyph.Dash:
+                            g.DrawLines(p, Pts(ox, oy, u, 4.5f, 8, 11.5f, 8));
+                            break;
+                        case Glyph.Bang:
+                            g.DrawLines(p, Pts(ox, oy, u, 8, 3.5f, 8, 9));
+                            g.DrawLines(p, Pts(ox, oy, u, 8, 12.3f, 8, 12.5f));
+                            break;
+                        case Glyph.Up:
+                            p.Width = Math.Max(1.2f, 1.6f * u);
+                            g.DrawLines(p, Pts(ox, oy, u, 4, 10, 8, 6, 12, 10));
+                            break;
+                        case Glyph.Down:
+                            p.Width = Math.Max(1.2f, 1.6f * u);
+                            g.DrawLines(p, Pts(ox, oy, u, 4, 6, 8, 10, 12, 6));
+                            break;
+                        case Glyph.Edit:
+                            p.Width = Math.Max(1.1f, 1.4f * u);
+                            g.DrawPolygon(p, Pts(ox, oy, u, 3, 13, 3.6f, 10.4f, 10.6f, 3.4f, 12.6f, 5.4f, 5.6f, 12.4f));
+                            g.DrawLines(p, Pts(ox, oy, u, 9.4f, 4.6f, 11.4f, 6.6f));
+                            break;
+                        case Glyph.Remove:
+                            p.Width = Math.Max(1.2f, 1.5f * u);
+                            g.DrawLines(p, Pts(ox, oy, u, 4.5f, 4.5f, 11.5f, 11.5f));
+                            g.DrawLines(p, Pts(ox, oy, u, 11.5f, 4.5f, 4.5f, 11.5f));
+                            break;
+                        case Glyph.Busy:
+                            var ring = new RectangleF(ox + 2.5f * u, oy + 2.5f * u, 11 * u, 11 * u);
+                            using (var faint = new Pen(Color.FromArgb(80, c), p.Width)) g.DrawEllipse(faint, ring);
+                            g.DrawArc(p, ring, turn - 90f, 90f);
+                            break;
+                    }
                 }
-                TextRenderer.DrawText(e.Graphics, e.Header.Text, lv.Font, e.Bounds, Text,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.LeftAndRightPadding);
-            };
-            lv.DrawItem += (s, e) => { e.DrawDefault = false; };
-            lv.DrawSubItem += (s, e) =>
-            {
-                Color bg = e.Item.Selected ? Accent : Surface;
-                Color fg = e.Item.Selected ? Color.White : Text;
-                using (var b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
-                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, e.Bounds, fg,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.LeftAndRightPadding);
-            };
+            }
+            finally { g.SmoothingMode = old; }
+        }
+
+        private static PointF[] Pts(float ox, float oy, float u, params float[] xy)
+        {
+            var pts = new PointF[xy.Length / 2];
+            for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(ox + xy[i * 2] * u, oy + xy[i * 2 + 1] * u);
+            return pts;
         }
     }
 }

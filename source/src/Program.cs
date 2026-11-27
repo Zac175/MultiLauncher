@@ -8,7 +8,12 @@ namespace MultiLauncher
         [STAThread]
         private static int Main(string[] args)
         {
-            string mode = null;
+            string mode = null, tidy = null;
+            for (int n = 0; n < args.Length; n++)
+            {
+                // "--tidy <file>": this copy has just taken over from <file> (see Cleanup).
+                if (string.Equals((args[n] ?? "").Trim(), "--tidy", StringComparison.OrdinalIgnoreCase) && n + 1 < args.Length) tidy = args[n + 1];
+            }
             foreach (var a in args)
             {
                 string s = (a ?? "").Trim().ToLowerInvariant();
@@ -33,6 +38,8 @@ namespace MultiLauncher
                 return RunHeadless();
             }
 
+            if (tidy != null) Cleanup.Tidy(tidy);
+
             Native.TryEnableDpiAwareness();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -40,6 +47,7 @@ namespace MultiLauncher
             if (mode == "launch")
             {
                 var cfg = AppConfig.Load();
+                Theme.Use(cfg.LightMode);
                 cfg.CloseExistingFirst = true; // a manual relaunch always refreshes everything
                 Application.Run(new LaunchForm(cfg, false));
                 return 0;

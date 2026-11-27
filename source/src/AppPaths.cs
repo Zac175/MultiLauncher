@@ -14,6 +14,9 @@ namespace MultiLauncher
     {
         public const string AppName = "MultiLauncher";
 
+        /// <summary>Shown in the window. Keep in step with the version in build/app.rc.</summary>
+        public const string Version = "1.0.0";
+
         /// <summary>The name this app had before it was renamed. Only used to find and
         /// carry over (then remove) what the old version left behind.</summary>
         public const string LegacyAppName = "Battalion";

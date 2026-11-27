@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -8,23 +7,38 @@ using System.Windows.Forms;
 
 namespace MultiLauncher
 {
-    /// <summary>The settings window - the main UI.</summary>
+    /// <summary>The settings window - the main UI. A list of sections on the left
+    /// (Accounts, Timing, Options, Log) with the setup check under it, and the chosen
+    /// section on the right. Every change is saved as it is made.</summary>
     internal sealed class MainForm : Form
     {
         private AppConfig _cfg;
+        private bool _loading;      // true while the controls are being filled: nothing is saved
+        private int _page;          // which section is showing
+
+        private static readonly string[] PageNames = { "Accounts", "Timing", "Options", "Log" };
+        private NavButton[] _nav;
+        private Panel[] _pages;
+        private StatusLine _statBnet, _statMulti, _statStartup;
+        private bool? _multiOk;
+
+        private Panel _list;
+        private ActionButton _launch;
+        private TickBox _hideEmails;
+
+        private Stepper _initialDelay, _stagger, _typeDelay;
 
         private TextBox _exePath;
-        private ListView _list;
-        private NumericUpDown _initialDelay;
-        private NumericUpDown _stagger;
-        private NumericUpDown _typeDelay;
-        private CheckBox _closeExisting;
-        private CheckBox _skipIfRunning;
-        private CheckBox _restoreOrder;
-        private CheckBox _runAtStartup;
-        private CheckBox _bgInput;
-        private CheckBox _hideEmails;
-        private Label _statBnet, _statMulti, _statStartup;
+        private TickBox _closeExisting, _skipIfRunning, _restoreOrder, _runAtStartup, _bgInput;
+        private NavButton _dark, _light;
+
+        private TextBox _logBox;
+
+        // Sizes at 100% display scale.
+        private const int WinW = 760, WinH = 608, SideW = 172, Pad = 20;
+        private const int PageW = WinW - SideW;
+
+        private static int S(int px) { return Theme.S(px); }
 
         public MainForm()
         {
@@ -34,221 +48,328 @@ namespace MultiLauncher
                 string found = BattleNet.FindBattleNetExe();
                 if (found != null) _cfg.BattleNetExe = found;
             }
+            Theme.Use(_cfg.LightMode);
 
             Text = AppPaths.AppName;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = false;
-            ClientSize = new Size(740, 724);
-            MinimumSize = new Size(756, 763);
-            Font = new Font("Segoe UI", 9f);
+            ClientSize = new Size(S(WinW), S(WinH));
+            MinimumSize = new Size(Width, Height - S(120));
 
-            BuildHeader();
-            BuildBattleNetGroup();
-            BuildAccountsGroup();
-            BuildTimingGroup();
-            BuildOptionsGroup();
-            BuildStatusGroup();
-            BuildBottomButtons();
+            BuildUi();
 
-            Theme.Apply(this);
+            FormClosing += (s, e) => Persist();
+            Shown += (s, e) => OfferCleanup(false);
+        }
+
+        // ---- building the window -----------------------------------------------
+
+        /// <summary>Create every control from scratch (also used to repaint the whole
+        /// window when the look is switched between dark and light).</summary>
+        private void BuildUi()
+        {
+            SuspendLayout();
+            while (Controls.Count > 0) Controls[0].Dispose();
+            Theme.ApplyWindow(this);
+
+            var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Ground };
+            _pages = new[] { BuildAccountsPage(), BuildTimingPage(), BuildOptionsPage(), BuildLogPage() };
+            foreach (var p in _pages) { p.Dock = DockStyle.Fill; p.Visible = false; content.Controls.Add(p); }
+
+            Controls.Add(content);          // added first, so the side list docks first
+            Controls.Add(BuildSide());
 
             LoadIntoControls();
             RefreshList();
             RefreshStatus();
-
-            Shown += (s, e) => OfferLegacyCleanup();
+            ShowPage(_page);
+            ResumeLayout(true);
         }
 
-        // ---- layout ----------------------------------------------------------
-
-        private void BuildHeader()
+        private Panel BuildSide()
         {
-            var title = new Label
+            int h = ClientSize.Height;
+            // Full height from the start, so the bottom-anchored setup check lands in place.
+            var side = new Panel { Size = new Size(S(SideW), h), Dock = DockStyle.Left, BackColor = Theme.Sunk };
+            side.Paint += (s, e) =>
             {
-                Text = AppPaths.AppName, Left = 16, Top = 12, Width = 300, Height = 32,
-                Font = new Font("Segoe UI Semibold", 16f, FontStyle.Bold), ForeColor = Color.FromArgb(30, 70, 150)
+                using (var p = new Pen(Theme.Line)) e.Graphics.DrawLine(p, side.Width - 1, 0, side.Width - 1, side.Height);
             };
-            var sub = new Label
+
+            _nav = new NavButton[PageNames.Length];
+            for (int i = 0; i < PageNames.Length; i++)
             {
-                Text = "Open all your Battle.net accounts at once - each in its own signed-in launcher.",
-                Left = 18, Top = 46, Width = 700, Height = 20, ForeColor = Color.DimGray
-            };
-            Controls.Add(title);
-            Controls.Add(sub);
+                int at = i;
+                var b = new NavButton(PageNames[i]) { Bounds = new Rectangle(S(10), S(12) + i * S(38), S(SideW - 21), S(34)) };
+                b.Click += (s, e) => ShowPage(at);
+                _nav[i] = b;
+                side.Controls.Add(b);
+            }
+
+            const AnchorStyles low = AnchorStyles.Left | AnchorStyles.Bottom;
+            side.Controls.Add(new Rule { Bounds = new Rectangle(S(10), h - S(106), S(SideW - 21), 1), Anchor = low });
+            var head = Theme.MakeLabel("Setup", Theme.Small, Theme.Gold);
+            head.Bounds = new Rectangle(S(10), h - S(96), S(SideW - 21), S(18));
+            head.Anchor = low;
+            side.Controls.Add(head);
+
+            _statBnet = new StatusLine { Bounds = new Rectangle(S(10), h - S(74), S(SideW - 21), S(20)), Anchor = low };
+            _statMulti = new StatusLine { Bounds = new Rectangle(S(10), h - S(52), S(SideW - 21), S(20)), Anchor = low };
+            _statStartup = new StatusLine { Bounds = new Rectangle(S(10), h - S(30), S(SideW - 21), S(20)), Anchor = low };
+            _statBnet.Click += (s, e) => { RefreshStatus(); if (!File.Exists(_cfg.BattleNetExe ?? "")) ShowPage(2); };
+            _statMulti.Click += (s, e) => { RefreshStatus(); if (_multiOk != true) ShowMultiHelp(); };
+            _statStartup.Click += (s, e) => { RefreshStatus(); ShowPage(2); };
+            side.Controls.AddRange(new Control[] { _statBnet, _statMulti, _statStartup });
+            return side;
         }
 
-        private void BuildBattleNetGroup()
+        private Panel NewPage(string title, string sub)
         {
-            var gb = new GroupBox { Left = 16, Top = 72, Width = 708, Height = 68, Text = "Battle.net location" };
-            _exePath = new TextBox { Left = 12, Top = 28, Width = 520 };
-            var browse = new Button { Text = "Browse...", Left = 540, Top = 26, Width = 76, Height = 26 };
-            var detect = new Button { Text = "Auto-detect", Left = 620, Top = 26, Width = 80, Height = 26 };
-            browse.Click += (s, e) => BrowseExe();
-            detect.Click += (s, e) =>
+            var p = new Panel { BackColor = Theme.Ground, Size = new Size(S(PageW), S(WinH)) };
+            var t = Theme.MakeLabel(title, Theme.TitleFont, Theme.Title);
+            t.Bounds = new Rectangle(S(Pad - 2), S(14), S(240), S(38));
+            p.Controls.Add(t);
+            if (sub != null)
             {
-                string f = BattleNet.FindBattleNetExe();
-                if (f != null) { _exePath.Text = f; RefreshStatus(); }
-                else MessageBox.Show(this, "Couldn't find Battle.net.exe automatically. Use Browse to point at it.",
-                    AppPaths.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            };
-            gb.Controls.Add(_exePath);
-            gb.Controls.Add(browse);
-            gb.Controls.Add(detect);
-            Controls.Add(gb);
+                var l = Theme.MakeLabel(sub, Theme.Body, Theme.Dim);
+                l.Bounds = new Rectangle(S(Pad), S(58), S(PageW - Pad * 2), S(22));
+                l.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+                p.Controls.Add(l);
+            }
+            return p;
         }
 
-        private void BuildAccountsGroup()
+        private static ActionButton Btn(Control parent, string text, int x, int y, int w, int h, AnchorStyles anchor, EventHandler click, bool primary = false)
         {
-            var gb = new GroupBox { Left = 16, Top = 148, Width = 708, Height = 250, Text = "Accounts (launched top to bottom; the first one becomes your default)" };
-
-            _list = new ListView
-            {
-                Left = 12, Top = 24, Width = 552, Height = 214,
-                View = View.Details, FullRowSelect = true, HideSelection = false, GridLines = true, MultiSelect = false
-            };
-            _list.Columns.Add("#", 30);
-            _list.Columns.Add("Label", 120);
-            _list.Columns.Add("Email", 250);
-            _list.Columns.Add("Sign-in", 130);
-            _list.DoubleClick += (s, e) => EditSelected();
-            _list.SelectedIndexChanged += (s, e) => { };
-            gb.Controls.Add(_list);
-
-            int bx = 576, bw = 120, bh = 28;
-            AddBtn(gb, "Add...", bx, 24, bw, bh, (s, e) => AddAccount());
-            AddBtn(gb, "Edit...", bx, 58, bw, bh, (s, e) => EditSelected());
-            AddBtn(gb, "Remove", bx, 92, bw, bh, (s, e) => RemoveSelected());
-            AddBtn(gb, "Move up", bx, 134, bw, bh, (s, e) => MoveAccount(-1));
-            AddBtn(gb, "Move down", bx, 168, bw, bh, (s, e) => MoveAccount(1));
-            AddBtn(gb, "Import from B.net", bx, 210, bw, bh, (s, e) => ImportRemembered());
-
-            Controls.Add(gb);
-        }
-
-        private void BuildTimingGroup()
-        {
-            var gb = new GroupBox { Left = 16, Top = 406, Width = 348, Height = 150, Text = "Timing" };
-
-            gb.Controls.Add(new Label { Text = "Wait after Windows login:", Left = 12, Top = 30, Width = 210, Height = 20 });
-            _initialDelay = new NumericUpDown { Left = 228, Top = 27, Width = 70, Minimum = 0, Maximum = 600 };
-            gb.Controls.Add(_initialDelay);
-            gb.Controls.Add(new Label { Text = "sec", Left = 302, Top = 30, Width = 30, Height = 20 });
-
-            gb.Controls.Add(new Label { Text = "Between each account:", Left = 12, Top = 66, Width = 210, Height = 20 });
-            _stagger = new NumericUpDown { Left = 228, Top = 63, Width = 70, Minimum = 2, Maximum = 300 };
-            gb.Controls.Add(_stagger);
-            gb.Controls.Add(new Label { Text = "sec", Left = 302, Top = 66, Width = 30, Height = 20 });
-
-            gb.Controls.Add(new Label { Text = "Max login-page wait (typed):", Left = 12, Top = 102, Width = 210, Height = 20 });
-            _typeDelay = new NumericUpDown { Left = 228, Top = 99, Width = 70, Minimum = 2, Maximum = 120 };
-            gb.Controls.Add(_typeDelay);
-            gb.Controls.Add(new Label { Text = "sec", Left = 302, Top = 102, Width = 30, Height = 20 });
-
-            Controls.Add(gb);
-        }
-
-        private void BuildOptionsGroup()
-        {
-            var gb = new GroupBox { Left = 376, Top = 406, Width = 348, Height = 150, Text = "Options" };
-            _closeExisting = new CheckBox { Left = 12, Top = 20, Width = 330, Height = 20, Text = "Close open launchers before starting" };
-            _skipIfRunning = new CheckBox { Left = 12, Top = 41, Width = 330, Height = 20, Text = "Do nothing if Battle.net is already running" };
-            _restoreOrder = new CheckBox { Left = 12, Top = 62, Width = 330, Height = 20, Text = "Restore my main account as default when done" };
-            _runAtStartup = new CheckBox { Left = 12, Top = 83, Width = 330, Height = 20, Text = "Run at Windows login" };
-            _bgInput = new CheckBox { Left = 12, Top = 104, Width = 334, Height = 20, Text = "Fast mode: no-focus login, all accounts at once" };
-            _hideEmails = new CheckBox { Left = 12, Top = 125, Width = 330, Height = 20, Text = "Hide emails in this window" };
-            _hideEmails.CheckedChanged += (s, e) => { if (_cfg != null) { _cfg.HideEmails = _hideEmails.Checked; RefreshList(); } };
-            gb.Controls.Add(_closeExisting);
-            gb.Controls.Add(_skipIfRunning);
-            gb.Controls.Add(_restoreOrder);
-            gb.Controls.Add(_runAtStartup);
-            gb.Controls.Add(_bgInput);
-            gb.Controls.Add(_hideEmails);
-            Controls.Add(gb);
-        }
-
-        private void BuildStatusGroup()
-        {
-            var gb = new GroupBox { Left = 16, Top = 564, Width = 708, Height = 106, Text = "Setup status" };
-            _statBnet = new Label { Left = 12, Top = 24, Width = 470, Height = 20 };
-            _statMulti = new Label { Left = 12, Top = 46, Width = 470, Height = 20 };
-            _statStartup = new Label { Left = 12, Top = 68, Width = 470, Height = 20 };
-            gb.Controls.Add(_statBnet);
-            gb.Controls.Add(_statMulti);
-            gb.Controls.Add(_statStartup);
-
-            AddBtn(gb, "Re-check", 496, 22, 96, 26, (s, e) => RefreshStatus());
-            AddBtn(gb, "Open Battle.net", 496, 52, 96, 26, (s, e) => OpenBattleNet());
-            AddBtn(gb, "Enable multi-instance help", 598, 22, 100, 56, (s, e) => ShowMultiHelp()).TextAlign = ContentAlignment.MiddleCenter;
-
-            Controls.Add(gb);
-        }
-
-        private void BuildBottomButtons()
-        {
-            var folder = new Button { Text = "Open data / log folder", Left = 16, Top = 682, Width = 160, Height = 30 };
-            folder.Click += (s, e) => { try { Process.Start("explorer.exe", "\"" + AppPaths.DataDir + "\""); } catch { } };
-            Controls.Add(folder);
-
-            var shortcut = new Button { Text = "Desktop shortcut", Left = 182, Top = 682, Width = 118, Height = 30 };
-            shortcut.Click += (s, e) => CreateDesktopShortcut();
-            Controls.Add(shortcut);
-
-            var restore = new Button { Text = "Undo B.net changes", Left = 306, Top = 682, Width = 138, Height = 30 };
-            restore.Click += (s, e) => RestoreBattleNetConfig();
-            Controls.Add(restore);
-
-            var launch = new Button { Text = "Launch now", Left = 452, Top = 682, Width = 110, Height = 30, Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-            launch.Click += (s, e) => LaunchNow();
-            Controls.Add(launch);
-
-            var save = new Button { Text = "Save", Left = 568, Top = 682, Width = 80, Height = 30 };
-            save.Click += (s, e) => { if (SaveConfig()) MessageBox.Show(this, "Saved.", AppPaths.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information); };
-            Controls.Add(save);
-
-            var close = new Button { Text = "Close", Left = 652, Top = 682, Width = 72, Height = 30 };
-            close.Click += (s, e) => Close();
-            Controls.Add(close);
-
-            FormClosing += (s, e) => { SaveConfig(); };
-        }
-
-        private Button AddBtn(Control parent, string text, int x, int y, int w, int h, EventHandler onClick)
-        {
-            var b = new Button { Text = text, Left = x, Top = y, Width = w, Height = h };
-            b.Click += onClick;
+            var b = new ActionButton(text, primary) { Bounds = new Rectangle(S(x), S(y), S(w), S(h)), Anchor = anchor };
+            b.Click += click;
             parent.Controls.Add(b);
             return b;
+        }
+
+        private Panel BuildAccountsPage()
+        {
+            const AnchorStyles topRight = AnchorStyles.Top | AnchorStyles.Right;
+            const AnchorStyles lowRight = AnchorStyles.Bottom | AnchorStyles.Right;
+            var p = NewPage("Accounts", "Launched top to bottom. The first one stays your default.");
+
+            Btn(p, "Add account", PageW - Pad - 108, 20, 108, 30, topRight, (s, e) => AddAccount());
+            Btn(p, "Import from Battle.net", PageW - Pad - 108 - 8 - 172, 20, 172, 30, topRight, (s, e) => ImportRemembered());
+
+            _list = new Panel
+            {
+                Bounds = new Rectangle(S(Pad), S(90), S(PageW - Pad * 2), S(WinH - 90 - 68)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AutoScroll = true, BackColor = Theme.Ground
+            };
+            Theme.Scrollbars(_list);
+            p.Controls.Add(_list);
+
+            p.Controls.Add(new Rule
+            {
+                Bounds = new Rectangle(S(Pad), S(WinH - 64), S(PageW - Pad * 2), 1),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            });
+
+            _hideEmails = new TickBox("Hide emails")
+            {
+                Bounds = new Rectangle(S(Pad), S(WinH - 45), S(150), S(24)),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left, BackColor = Theme.Ground
+            };
+            _hideEmails.CheckedChanged += (s, e) => { if (_loading) return; Persist(); RefreshList(); };
+            p.Controls.Add(_hideEmails);
+
+            _launch = Btn(p, "Launch all", PageW - Pad - 136, WinH - 50, 136, 34, lowRight, (s, e) => LaunchNow(), true);
+            Btn(p, "Desktop shortcut", PageW - Pad - 136 - 10 - 140, WinH - 50, 140, 34, lowRight, (s, e) => CreateDesktopShortcut());
+            return p;
+        }
+
+        private Stepper TimingRow(Panel p, int y, string name, string what, int min, int max)
+        {
+            var l = Theme.MakeLabel(name, Theme.Bold, Theme.Text);
+            l.Bounds = new Rectangle(S(Pad), S(y), S(300), S(24));
+            p.Controls.Add(l);
+
+            var n = new Stepper { Bounds = new Rectangle(S(PageW - Pad - 130), S(y - 2), S(92), S(28)), Minimum = min, Maximum = max, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            n.ValueChanged += (s, e) => Persist();
+            p.Controls.Add(n);
+
+            var sec = Theme.MakeLabel("sec", Theme.Body, Theme.Dim);
+            sec.Bounds = new Rectangle(S(PageW - Pad - 32), S(y), S(32), S(24));
+            sec.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            p.Controls.Add(sec);
+
+            var d = Theme.MakeLabel(what, Theme.Small, Theme.Dim);
+            d.Bounds = new Rectangle(S(Pad), S(y + 26), S(PageW - Pad * 2 - 150), S(38));
+            d.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Controls.Add(d);
+            return n;
+        }
+
+        private Panel BuildTimingPage()
+        {
+            var p = NewPage("Timing", "How long it waits, in seconds.");
+            _initialDelay = TimingRow(p, 100, "Wait after Windows login",
+                "Only for the run at Windows login: gives Windows a moment before the launchers open.", 0, 600);
+            _stagger = TimingRow(p, 176, "Between each account",
+                "The gap between one launcher and the next. Raise it if launchers sign into the wrong account.", 2, 300);
+            _typeDelay = TimingRow(p, 252, "Longest wait for a login page",
+                "For typed sign-ins. It acts as soon as the page is ready, so this is a limit, not a delay.", 2, 120);
+            return p;
+        }
+
+        private TickBox Tick(Panel p, int y, string text)
+        {
+            var t = new TickBox(text)
+            {
+                Bounds = new Rectangle(S(Pad), S(y), S(PageW - Pad * 2), S(24)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.Ground
+            };
+            t.CheckedChanged += (s, e) => Persist();
+            p.Controls.Add(t);
+            return t;
+        }
+
+        private static void Caption(Panel p, int y, string text)
+        {
+            var l = Theme.MakeLabel(text, Theme.Small, Theme.Gold);
+            l.Bounds = new Rectangle(S(Pad), S(y), S(PageW - Pad * 2), S(18));
+            p.Controls.Add(l);
+        }
+
+        private Panel BuildOptionsPage()
+        {
+            const AnchorStyles topRight = AnchorStyles.Top | AnchorStyles.Right;
+            const AnchorStyles topLeft = AnchorStyles.Top | AnchorStyles.Left;
+            var p = NewPage("Options", null);
+
+            Caption(p, 62, "Battle.net location");
+            _exePath = new TextBox
+            {
+                Bounds = new Rectangle(S(Pad), S(84), S(PageW - Pad * 2 - 84 - 8 - 108 - 8), S(26)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Theme.StyleInput(_exePath);
+            _exePath.Leave += (s, e) => Persist();
+            p.Controls.Add(_exePath);
+            Btn(p, "Browse", PageW - Pad - 108 - 8 - 84, 83, 84, 28, topRight, (s, e) => BrowseExe());
+            Btn(p, "Auto-detect", PageW - Pad - 108, 83, 108, 28, topRight, (s, e) =>
+            {
+                string f = BattleNet.FindBattleNetExe();
+                if (f != null) { _exePath.Text = f; Persist(); }
+                else MessageBox.Show(this, "Couldn't find Battle.net.exe automatically. Use Browse to point at it.",
+                    AppPaths.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            });
+
+            Caption(p, 132, "When it launches");
+            _closeExisting = Tick(p, 154, "Close open launchers before starting");
+            _skipIfRunning = Tick(p, 182, "Do nothing if Battle.net is already running");
+            _restoreOrder = Tick(p, 210, "Restore my main account as default when done");
+            _runAtStartup = Tick(p, 238, "Run at Windows login");
+            _bgInput = Tick(p, 266, "Fast mode: sign in without bringing windows to the front, all at once");
+
+            Caption(p, 312, "Look");
+            _dark = new NavButton("Dark") { Bounds = new Rectangle(S(Pad), S(334), S(96), S(30)), Under = Theme.Btn, Framed = true };
+            _light = new NavButton("Light") { Bounds = new Rectangle(S(Pad + 96 + 6), S(334), S(96), S(30)), Under = Theme.Btn, Framed = true };
+            _dark.Click += (s, e) => SetLook(false);
+            _light.Click += (s, e) => SetLook(true);
+            p.Controls.Add(_dark);
+            p.Controls.Add(_light);
+
+            Caption(p, 386, "Battle.net");
+            Btn(p, "Open Battle.net", Pad, 408, 132, 30, topLeft, (s, e) => OpenBattleNet());
+            Btn(p, "Multiple windows help", Pad + 132 + 8, 408, 168, 30, topLeft, (s, e) => ShowMultiHelp());
+            Btn(p, "Undo B.net changes", Pad + 132 + 8 + 168 + 8, 408, 156, 30, topLeft, (s, e) => RestoreBattleNetConfig());
+
+            Caption(p, 460, "This app");
+            Btn(p, "Clean up old versions", Pad, 482, 176, 30, topLeft, (s, e) => OfferCleanup(true));
+            var ver = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
+            ver.Bounds = new Rectangle(S(Pad + 176 + 14), S(486), S(200), S(22));
+            p.Controls.Add(ver);
+            return p;
+        }
+
+        private Panel BuildLogPage()
+        {
+            const AnchorStyles lowLeft = AnchorStyles.Bottom | AnchorStyles.Left;
+            var p = NewPage("Log", "What the last run did. It names no account.");
+            _logBox = new TextBox
+            {
+                Bounds = new Rectangle(S(Pad), S(90), S(PageW - Pad * 2), S(WinH - 90 - 68)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false
+            };
+            Theme.StyleInput(_logBox);
+            _logBox.Font = Theme.Mono;
+            p.Controls.Add(_logBox);
+            Btn(p, "Open data / log folder", Pad, WinH - 50, 176, 34, lowLeft,
+                (s, e) => { try { Process.Start("explorer.exe", "\"" + AppPaths.DataDir + "\""); } catch { } });
+            Btn(p, "Refresh", Pad + 176 + 10, WinH - 50, 92, 34, lowLeft, (s, e) => LoadLog());
+            return p;
+        }
+
+        private void ShowPage(int page)
+        {
+            _page = page;
+            for (int i = 0; i < _pages.Length; i++)
+            {
+                _pages[i].Visible = i == page;
+                _nav[i].Selected = i == page;
+            }
+            if (page == 3) LoadLog();
+        }
+
+        private void LoadLog()
+        {
+            string text;
+            try { text = File.Exists(AppPaths.LogPath) ? File.ReadAllText(AppPaths.LogPath) : "Nothing has been launched yet."; }
+            catch (Exception ex) { text = "Couldn't read the log: " + ex.Message; }
+            _logBox.Text = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+            _logBox.SelectionStart = _logBox.TextLength;
+            _logBox.ScrollToCaret();
+        }
+
+        private void SetLook(bool light)
+        {
+            if (_cfg.LightMode == light) return;
+            if (!Persist()) return;
+            _cfg.LightMode = light;
+            try { _cfg.Save(); } catch { }
+            Theme.Use(light);
+            BuildUi();
         }
 
         // ---- data <-> controls ----------------------------------------------
 
         private void LoadIntoControls()
         {
-            _exePath.Text = _cfg.BattleNetExe ?? "";
-            _initialDelay.Value = Clamp(_cfg.InitialDelaySeconds, 0, 600);
-            _stagger.Value = Clamp(_cfg.StaggerSeconds, 2, 300);
-            _typeDelay.Value = Clamp(_cfg.TypeDelaySeconds, 2, 120);
-            _closeExisting.Checked = _cfg.CloseExistingFirst;
-            _skipIfRunning.Checked = _cfg.SkipIfRunning;
-            _restoreOrder.Checked = _cfg.RestoreOrderWhenDone;
-            // An entry left by the old version counts: saving moves it over to this exe.
-            _runAtStartup.Checked = Startup.IsEnabled() || Startup.LegacyEnabled();
-            _bgInput.Checked = _cfg.BackgroundInput;
-            _hideEmails.Checked = _cfg.HideEmails;
-        }
-
-        private decimal Clamp(int v, int lo, int hi)
-        {
-            if (v < lo) v = lo; if (v > hi) v = hi; return v;
+            _loading = true;
+            try
+            {
+                _exePath.Text = _cfg.BattleNetExe ?? "";
+                _initialDelay.Value = _cfg.InitialDelaySeconds;
+                _stagger.Value = _cfg.StaggerSeconds;
+                _typeDelay.Value = _cfg.TypeDelaySeconds;
+                _closeExisting.Checked = _cfg.CloseExistingFirst;
+                _skipIfRunning.Checked = _cfg.SkipIfRunning;
+                _restoreOrder.Checked = _cfg.RestoreOrderWhenDone;
+                // An entry left by the old version counts: saving moves it over to this exe.
+                _runAtStartup.Checked = Startup.IsEnabled() || Startup.LegacyEnabled();
+                _bgInput.Checked = _cfg.BackgroundInput;
+                _hideEmails.Checked = _cfg.HideEmails;
+                _dark.Selected = !_cfg.LightMode;
+                _light.Selected = _cfg.LightMode;
+            }
+            finally { _loading = false; }
         }
 
         private void GatherFromControls()
         {
             _cfg.BattleNetExe = _exePath.Text.Trim();
-            _cfg.InitialDelaySeconds = (int)_initialDelay.Value;
-            _cfg.StaggerSeconds = (int)_stagger.Value;
-            _cfg.TypeDelaySeconds = (int)_typeDelay.Value;
+            _cfg.InitialDelaySeconds = _initialDelay.Value;
+            _cfg.StaggerSeconds = _stagger.Value;
+            _cfg.TypeDelaySeconds = _typeDelay.Value;
             _cfg.CloseExistingFirst = _closeExisting.Checked;
             _cfg.SkipIfRunning = _skipIfRunning.Checked;
             _cfg.RestoreOrderWhenDone = _restoreOrder.Checked;
@@ -257,8 +378,10 @@ namespace MultiLauncher
             _cfg.HideEmails = _hideEmails.Checked;
         }
 
-        private bool SaveConfig()
+        /// <summary>Save everything as it stands now. Called after every change.</summary>
+        private bool Persist()
         {
+            if (_loading || _exePath == null || _exePath.IsDisposed) return true;
             GatherFromControls();
             try
             {
@@ -279,33 +402,41 @@ namespace MultiLauncher
 
         private void RefreshList()
         {
-            _list.BeginUpdate();
-            _list.Items.Clear();
-            for (int i = 0; i < _cfg.Accounts.Count; i++)
+            _list.SuspendLayout();
+            while (_list.Controls.Count > 0) _list.Controls[0].Dispose();
+            _list.AutoScrollPosition = new Point(0, 0);
+
+            int n = _cfg.Accounts.Count;
+            int w = _list.ClientSize.Width - (n * S(58) > _list.ClientSize.Height ? SystemInformation.VerticalScrollBarWidth : 0);
+            for (int i = 0; i < n; i++)
             {
                 Account a = _cfg.Accounts[i];
-                var it = new ListViewItem((i + 1).ToString());
-                it.SubItems.Add(a.Label ?? "");
-                it.SubItems.Add(_cfg.HideEmails ? Redact.Mask(a.Email) : (a.Email ?? ""));
-                it.SubItems.Add(a.Method == LoginMethod.SavedSession ? "Saved session" : "Type (auto)");
-                _list.Items.Add(it);
+                var row = new AccountRow(i, n)
+                {
+                    Label = (a.Label ?? "").Trim(),
+                    Mail = _cfg.HideEmails ? Redact.Mask(a.Email) : (a.Email ?? ""),
+                    Method = a.Method == LoginMethod.SavedSession ? "Saved session" : "Typed sign-in",
+                    Bounds = new Rectangle(0, i * S(58), w, S(52)),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                };
+                row.MoveUp += at => MoveAccount(at, -1);
+                row.MoveDown += at => MoveAccount(at, 1);
+                row.Edit += EditAccount;
+                row.Remove += RemoveAccount;
+                _list.Controls.Add(row);
             }
-            _list.EndUpdate();
-        }
 
-        private int SelectedIndex
-        {
-            get { return _list.SelectedIndices.Count > 0 ? _list.SelectedIndices[0] : -1; }
-        }
-
-        private void SelectRow(int i)
-        {
-            if (i >= 0 && i < _list.Items.Count)
+            if (n == 0)
             {
-                _list.Items[i].Selected = true;
-                _list.Items[i].Focused = true;
-                _list.EnsureVisible(i);
+                var empty = Theme.MakeLabel("No accounts yet. Add one, or import the ones Battle.net already remembers.", Theme.Body, Theme.Dim);
+                empty.Bounds = new Rectangle(0, S(4), _list.ClientSize.Width, S(24));
+                empty.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                _list.Controls.Add(empty);
             }
+            _list.ResumeLayout(true);
+
+            _launch.Text = n > 0 ? "Launch all " + n : "Launch all";
+            _launch.Enabled = n > 0;
         }
 
         private void AddAccount()
@@ -313,49 +444,45 @@ namespace MultiLauncher
             var a = new Account();
             using (var dlg = new AccountDialog(a, true, false))
             {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    _cfg.Accounts.Add(a);
-                    RefreshList();
-                    SelectRow(_cfg.Accounts.Count - 1);
-                }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                _cfg.Accounts.Add(a);
+                Persist();
+                RefreshList();
             }
         }
 
-        private void EditSelected()
+        private void EditAccount(int i)
         {
-            int i = SelectedIndex;
-            if (i < 0) return;
+            if (i < 0 || i >= _cfg.Accounts.Count) return;
             using (var dlg = new AccountDialog(_cfg.Accounts[i], false, _cfg.HideEmails))
             {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    RefreshList();
-                    SelectRow(i);
-                }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                Persist();
+                RefreshList();
             }
         }
 
-        private void RemoveSelected()
+        private void RemoveAccount(int i)
         {
-            int i = SelectedIndex;
-            if (i < 0) return;
+            if (i < 0 || i >= _cfg.Accounts.Count) return;
+            string who = _cfg.Accounts[i].LogName(i);
+            var r = MessageBox.Show(this, "Remove " + who + " from the list?\n\nIts saved email and password are forgotten.",
+                AppPaths.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r != DialogResult.Yes) return;
             _cfg.Accounts.RemoveAt(i);
+            Persist();
             RefreshList();
-            SelectRow(Math.Min(i, _cfg.Accounts.Count - 1));
         }
 
-        private void MoveAccount(int delta)
+        private void MoveAccount(int i, int delta)
         {
-            int i = SelectedIndex;
-            if (i < 0) return;
             int j = i + delta;
-            if (j < 0 || j >= _cfg.Accounts.Count) return;
+            if (i < 0 || i >= _cfg.Accounts.Count || j < 0 || j >= _cfg.Accounts.Count) return;
             var tmp = _cfg.Accounts[i];
             _cfg.Accounts[i] = _cfg.Accounts[j];
             _cfg.Accounts[j] = tmp;
+            Persist();
             RefreshList();
-            SelectRow(j);
         }
 
         private void ImportRemembered()
@@ -389,6 +516,7 @@ namespace MultiLauncher
                         added++;
                     }
                 }
+                Persist();
                 RefreshList();
                 MessageBox.Show(this, added == 0 ? "All remembered accounts are already in your list."
                     : string.Format("Added {0} account(s) from Battle.net.", added),
@@ -410,7 +538,7 @@ namespace MultiLauncher
                 d.Title = "Find Battle.net.exe";
                 d.Filter = "Battle.net (Battle.net.exe)|Battle.net.exe|Executables (*.exe)|*.exe";
                 try { if (File.Exists(_exePath.Text)) d.InitialDirectory = Path.GetDirectoryName(_exePath.Text); } catch { }
-                if (d.ShowDialog(this) == DialogResult.OK) { _exePath.Text = d.FileName; RefreshStatus(); }
+                if (d.ShowDialog(this) == DialogResult.OK) { _exePath.Text = d.FileName; Persist(); }
             }
         }
 
@@ -429,7 +557,7 @@ namespace MultiLauncher
 
         private void LaunchNow()
         {
-            if (!SaveConfig()) return;
+            if (!Persist()) return;
             if (_cfg.Accounts.Count == 0)
             {
                 MessageBox.Show(this, "Add at least one account first.", AppPaths.AppName,
@@ -446,44 +574,37 @@ namespace MultiLauncher
 
         private void RefreshStatus()
         {
-            // Battle.net found?
-            bool exeOk = File.Exists(_exePath.Text.Trim());
-            SetStatus(_statBnet, exeOk, exeOk ? "Battle.net found." : "Battle.net.exe not found - set the path above.");
+            if (_statBnet == null || _statBnet.IsDisposed) return;
 
-            // Multiple instances?
+            bool exeOk = File.Exists((_exePath.Text ?? "").Trim());
+            _statBnet.Set(exeOk, exeOk ? "Battle.net found" : "Battle.net not found");
+
+            _multiOk = null;
             string p = AppPaths.BattleNetConfigPath;
             if (!File.Exists(p))
             {
-                SetStatus(_statMulti, null, "Battle.net.config not found yet - sign in to Battle.net once.");
+                _statMulti.Set(null, "Sign in to B.net once");
             }
             else
             {
                 try
                 {
                     var raw = BattleNet.ReadConfig(p, 1); // short retry: this runs on the UI thread
-                    bool? mi = BattleNet.DetectMultipleInstances(raw.Text);
-                    if (mi == true) SetStatus(_statMulti, true, "\"Allow multiple instances\" is enabled.");
-                    else if (mi == false) SetStatus(_statMulti, false, "\"Allow multiple instances\" is OFF - enable it (see help).");
-                    else SetStatus(_statMulti, null, "Couldn't detect the multiple-instances setting (usually fine).");
+                    _multiOk = BattleNet.DetectMultipleInstances(raw.Text);
+                    if (_multiOk == true) _statMulti.Set(true, "Multiple windows on");
+                    else if (_multiOk == false) _statMulti.Set(false, "Multiple windows off");
+                    else { _multiOk = true; _statMulti.Set(null, "Multiple windows?"); }
                 }
-                catch { SetStatus(_statMulti, null, "Couldn't read Battle.net.config."); }
+                catch { _statMulti.Set(null, "Can't read B.net file"); }
             }
 
-            // Startup?
             if (Startup.IsEnabled())
             {
-                if (Startup.IsCurrent()) SetStatus(_statStartup, true, "Runs at Windows login (from this exe location).");
-                else SetStatus(_statStartup, false, "Startup points at a different/old copy of this exe - re-save to fix.");
+                if (Startup.IsCurrent()) _statStartup.Set(true, "Runs at login");
+                else _statStartup.Set(false, "Login entry is stale");
             }
-            else if (Startup.LegacyEnabled()) SetStatus(_statStartup, false, "Startup still points at the old " + AppPaths.LegacyAppName + " - Save to move it here.");
-            else SetStatus(_statStartup, null, "Not set to run at Windows login.");
-        }
-
-        private void SetStatus(Label lbl, bool? ok, string text)
-        {
-            string mark = ok == true ? "OK   " : ok == false ? "!!   " : "-    ";
-            lbl.Text = mark + text;
-            lbl.ForeColor = ok == true ? Theme.OkColor : ok == false ? Theme.BadColor : Theme.SubText;
+            else if (Startup.LegacyEnabled()) _statStartup.Set(false, "Still " + AppPaths.LegacyAppName + "'s entry");
+            else _statStartup.Set(null, "Not run at login");
         }
 
         private void ShowMultiHelp()
@@ -545,36 +666,72 @@ namespace MultiLauncher
             }
         }
 
-        /// <summary>The old version kept account emails in readable files. Once its settings
-        /// have been carried over, offer to delete what it left behind. Asked each time the
-        /// settings window opens until the old files are gone.</summary>
-        private void OfferLegacyCleanup()
+        /// <summary>Older versions leave things behind: the program this app used to be,
+        /// spare copies of this app, old shortcuts, the old startup entry, and a settings
+        /// folder that holds account emails in readable text. Asked once when the window
+        /// opens (again only if something new turns up), and from Options at any time.</summary>
+        private void OfferCleanup(bool asked)
         {
-            if (!Legacy.HasFiles()) return;
+            var items = Cleanup.Find();
+            if (items.Count == 0)
+            {
+                if (asked) MessageBox.Show(this, "Nothing from older versions was found.", AppPaths.AppName,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string sig = Cleanup.Signature(items);
+            if (!asked && sig == _cfg.CleanupSkipped) return;
+
+            var list = new System.Text.StringBuilder();
+            foreach (var i in items) list.Append("  -  ").Append(i.Say).Append("\n");
 
             var r = MessageBox.Show(this,
-                "Your accounts and settings were brought over from " + AppPaths.LegacyAppName + ".\n\n" +
-                "The old " + AppPaths.LegacyAppName + " folder is still on this PC, and its files hold your " +
-                "account emails in plain text (settings, logs and copies of Battle.net's settings file).\n\n" +
-                "Delete the old files now?\n\n" +
-                "Yes  -  delete them, and its startup entry and desktop shortcut\n" +
-                "No  -  keep them for now (the old " + AppPaths.LegacyAppName + ".exe keeps working; you'll be asked again)",
+                "Left over from older versions:\n\n" + list + "\n" +
+                "Clean these up?\n\n" +
+                "Programs and shortcuts go to the Recycle Bin. The old settings folder is deleted for good. " +
+                "Your accounts and settings are already in this version.\n\n" +
+                "No keeps everything; \"Clean up old versions\" under Options asks again.",
                 AppPaths.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (r != DialogResult.Yes) return;
+            if (r != DialogResult.Yes)
+            {
+                _cfg.CleanupSkipped = sig;
+                Persist();
+                return;
+            }
 
-            int failed = Legacy.Remove();
-            RefreshStatus();
-            _runAtStartup.Checked = Startup.IsEnabled();
+            string restartAs;
+            int failed = Cleanup.Remove(items, AppPaths.ExePath, out restartAs);
+            _cfg.CleanupSkipped = null;
+            _loading = true;
+            try { _runAtStartup.Checked = Startup.IsEnabled() || Startup.LegacyEnabled(); } finally { _loading = false; }
+            Persist();
+
             if (failed > 0)
-                MessageBox.Show(this, string.Format("{0} file(s) couldn't be deleted (in use?). They're in:\n{1}", failed, AppPaths.LegacyDataDir),
+                MessageBox.Show(this, string.Format("{0} of these couldn't be removed (still open?). Close the old program and try again from Options.", failed),
                     AppPaths.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+            if (restartAs != null)
+            {
+                // This copy is now also MultiLauncher.exe: carry on as that one, which puts
+                // this spare copy in the Recycle Bin once it has closed.
+                try
+                {
+                    Process.Start(restartAs, "--tidy \"" + AppPaths.ExePath + "\"");
+                    Close();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "Couldn't start " + restartAs + ":\n" + ex.Message, AppPaths.AppName,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
         }
 
         private void CreateDesktopShortcut()
         {
             try
             {
-                if (!SaveConfig()) return;
+                if (!Persist()) return;
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 string lnkPath = Path.Combine(desktop, AppPaths.AppName + " - launch all.lnk");
 
@@ -585,8 +742,7 @@ namespace MultiLauncher
                 lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { AppPaths.ExePath });
                 lt.InvokeMember("Arguments", BindingFlags.SetProperty, null, lnk, new object[] { "--launch" });
                 lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Path.GetDirectoryName(AppPaths.ExePath) });
-                string icon = File.Exists(_cfg.BattleNetExe) ? (_cfg.BattleNetExe + ",0") : (AppPaths.ExePath + ",0");
-                lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { icon });
+                lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { AppPaths.ExePath + ",0" });
                 lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Open all Battle.net accounts (" + AppPaths.AppName + ")" });
                 lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
 

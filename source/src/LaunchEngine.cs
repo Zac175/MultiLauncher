@@ -5,6 +5,9 @@ using System.IO;
 
 namespace MultiLauncher
 {
+    /// <summary>Where one account is in a launch run (what the launch window shows).</summary>
+    internal enum AccountPhase { Waiting, Opening, SigningIn, Opened, SignedIn, Skipped, Failed }
+
     /// <summary>Outcome summary for a launch run.</summary>
     internal sealed class LaunchResult
     {
@@ -35,6 +38,17 @@ namespace MultiLauncher
         }
 
         private bool Cancelled { get { try { return _cancelled(); } catch { return false; } } }
+
+        /// <summary>Raised (on the engine's threads) each time an account moves on:
+        /// its place in the list, and where it is now.</summary>
+        public event Action<int, AccountPhase> Progress;
+
+        private void Tell(int index, AccountPhase phase)
+        {
+            var h = Progress;
+            if (h == null) return;
+            try { h(index, phase); } catch { }
+        }
 
         // When several accounts sign in at once, each login runs on its own thread. This
         // per-thread tag prefixes that thread's log lines so the interleaved log stays readable.
@@ -181,12 +195,14 @@ namespace MultiLauncher
                     Account acct = _cfg.Accounts[i];
                     result.Attempted++;
                     string who = acct.LogName(i);
+                    Tell(i, AccountPhase.Opening);
                     _log.Log("--- Account {0}/{1}: {2}  [{3}] ---", i + 1, n, who,
                         acct.Method == LoginMethod.SavedSession ? "saved session" : "type login (auto)");
 
                     if (string.IsNullOrEmpty(acct.Email))
                     {
                         _log.Log("SKIPPING: this account has no email set (or it was saved by another Windows user). Edit it in the settings.");
+                        Tell(i, AccountPhase.Skipped);
                         continue;
                     }
 
@@ -207,6 +223,7 @@ namespace MultiLauncher
                             _log.Log("SKIPPING: {0} isn't in Battle.net's remembered accounts. " +
                                      "Either sign it in once with \"Keep me logged in\" checked, or switch this " +
                                      "account to the typed sign-in in the settings.", who);
+                            Tell(i, AccountPhase.Skipped);
                             continue;
                         }
                         BattleNet.WriteConfig(bnetConfigPath, state);
@@ -219,6 +236,7 @@ namespace MultiLauncher
                         {
                             _log.Log("SKIPPING: this account uses a typed login but no password is stored " +
                                      "(or it couldn't be decrypted on this Windows user). Edit it in the settings.");
+                            Tell(i, AccountPhase.Skipped);
                             continue;
                         }
                         // Blank the remembered list so a fresh login window appears (rather than
@@ -247,6 +265,7 @@ namespace MultiLauncher
                         _log.Log("ERROR launching Battle.net: {0}", ex.Message);
                         // Undo the blanking so we don't strand later accounts.
                         RestoreBlankedList(bnetConfigPath, preBlankList);
+                        Tell(i, AccountPhase.Failed);
                         continue;
                     }
 
@@ -267,19 +286,24 @@ namespace MultiLauncher
                     // list back before anything else launches or before we type.
                     RestoreBlankedList(bnetConfigPath, preBlankList);
 
+                    if (!typed) Tell(i, appeared ? AccountPhase.Opened : AccountPhase.Failed);
+
                     if (typed)
                     {
+                        Tell(i, AccountPhase.SigningIn);
                         if (ParallelLogins)
                         {
                             // Hand this window's login to its own thread and move straight on to
                             // launching the next account - all logins then proceed at once.
-                            Account a = acct; IntPtr w = hWnd; int p = newPid; string nm = who;
+                            Account a = acct; IntPtr w = hWnd; int p = newPid; string nm = who; int at = i;
                             string tag = string.Format("[{0}] ", nm);
                             var th = new System.Threading.Thread(() =>
                             {
                                 _tag = tag;
-                                try { AutoLogin(a, nm, w, p); }
+                                bool ok = false;
+                                try { ok = AutoLogin(a, nm, w, p); }
                                 catch (Exception ex) { L("ERROR during login: {0}", ex.Message); }
+                                Tell(at, ok ? AccountPhase.SignedIn : AccountPhase.Failed);
                             });
                             th.IsBackground = true;
                             th.SetApartmentState(System.Threading.ApartmentState.STA); // MSAA/clipboard want STA
@@ -288,7 +312,8 @@ namespace MultiLauncher
                         }
                         else
                         {
-                            AutoLogin(acct, who, hWnd, newPid);   // one at a time (focus-based typing)
+                            bool ok = AutoLogin(acct, who, hWnd, newPid);   // one at a time (focus-based typing)
+                            Tell(i, ok ? AccountPhase.SignedIn : AccountPhase.Failed);
                         }
                     }
 

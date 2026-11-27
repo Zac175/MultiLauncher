@@ -16,9 +16,15 @@ namespace MultiLauncher
 
         public const string StartupArg = "--startup";
 
+        /// <summary>Set when this copy has just taken the place of MultiLauncher.exe and is
+        /// about to hand over to it: the startup entry must name that file, not this one.</summary>
+        public static string ExeOverride;
+
+        private static string Exe { get { return ExeOverride ?? AppPaths.ExePath; } }
+
         private static string Command
         {
-            get { return "\"" + AppPaths.ExePath + "\" " + StartupArg; }
+            get { return "\"" + Exe + "\" " + StartupArg; }
         }
 
         public static void Enable()
@@ -62,6 +68,24 @@ namespace MultiLauncher
             return Has(LegacyValueName);
         }
 
+        /// <summary>The program the old version's startup entry runs, or null.</summary>
+        public static string LegacyTarget()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+                {
+                    string v = key == null ? null : key.GetValue(LegacyValueName) as string;
+                    if (string.IsNullOrEmpty(v)) return null;
+                    v = v.Trim();
+                    if (v.StartsWith("\"")) { int end = v.IndexOf('"', 1); return end > 1 ? v.Substring(1, end - 1) : null; }
+                    int sp = v.IndexOf(" --", StringComparison.Ordinal);
+                    return sp > 0 ? v.Substring(0, sp) : v;
+                }
+            }
+            catch { return null; }
+        }
+
         private static bool Has(string name)
         {
             try
@@ -82,7 +106,7 @@ namespace MultiLauncher
             {
                 string v = key == null ? null : key.GetValue(ValueName) as string;
                 if (string.IsNullOrEmpty(v)) return false;
-                return v.IndexOf(AppPaths.ExePath, StringComparison.OrdinalIgnoreCase) >= 0;
+                return v.IndexOf(Exe, StringComparison.OrdinalIgnoreCase) >= 0;
             }
         }
     }

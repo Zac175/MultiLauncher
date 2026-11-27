@@ -229,6 +229,7 @@ internal static class Tests
         File.Delete(awPath);
 
         SecurityTests();
+        CleanupTests();
         if (Array.IndexOf(args, "--engine") >= 0) EngineTest();
 
         Console.WriteLine();
@@ -396,13 +397,103 @@ internal static class Tests
         File.WriteAllText(Path.Combine(lDir, "battalion.log"), "Account 1/2: alice@example.com");
         File.WriteAllText(Path.Combine(lDir, "Battle.net.config.original.bak"), Sample);
         File.SetAttributes(Path.Combine(lDir, "battalion.log"), FileAttributes.ReadOnly);
-        Check(Legacy.HasFiles(lDir), "leftovers detected");
-        Check(Legacy.RemoveFiles(lDir) == 0, "all leftovers deleted");
-        Check(!Legacy.HasFiles(lDir) && !Directory.Exists(lDir), "old folder is gone");
-        Check(!Legacy.HasFiles(Path.Combine(lDir, "nope")), "missing folder -> nothing to remove");
+        Check(Cleanup.HasFiles(lDir), "leftovers detected");
+        Check(Cleanup.RemoveFiles(lDir) == 0, "all leftovers deleted");
+        Check(!Cleanup.HasFiles(lDir) && !Directory.Exists(lDir), "old folder is gone");
+        Check(!Cleanup.HasFiles(Path.Combine(lDir, "nope")), "missing folder -> nothing to remove");
 
         foreach (var d in new[] { dir, oldDir, newDir, inDir, fDir, logDir, bDir })
             try { Directory.Delete(d, true); } catch { }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Cleaning up after older versions. run.sh puts two real programs in ML_FIXTURES:
+    // MultiLauncher.exe (this app, as built) and Battalion.exe (a stand-in whose version
+    // details say "Battalion", like the old program's).
+    // ---------------------------------------------------------------------------------
+    static void CleanupTests()
+    {
+        Console.WriteLine("== Cleaning up after older versions ==");
+        string fix = Environment.GetEnvironmentVariable("ML_FIXTURES");
+        if (string.IsNullOrEmpty(fix) || !File.Exists(Path.Combine(fix, "MultiLauncher.exe")) || !File.Exists(Path.Combine(fix, "Battalion.exe")))
+        {
+            Console.WriteLine("  (skipped: no built programs to test with - run build/build.sh first)");
+            return;
+        }
+        string ours = Path.Combine(fix, "MultiLauncher.exe"), old = Path.Combine(fix, "Battalion.exe");
+        Eq(Cleanup.ProductOf(ours), "MultiLauncher", "this app's version details name it");
+        Eq(Cleanup.ProductOf(old), "Battalion", "the old program's version details name it");
+
+        string root = TempDir("cleanup");
+        string app = Path.Combine(root, "E", "MultiLauncher"), bat = Path.Combine(root, "E", "Battalion");
+        string desk = Path.Combine(root, "Desktop"), data = Path.Combine(root, "AppData", "Battalion");
+        foreach (var d in new[] { app, bat, Path.Combine(bat, "source"), desk, data }) Directory.CreateDirectory(d);
+
+        string main = Path.Combine(app, "MultiLauncher.exe"), spare = Path.Combine(app, "MultiLauncher-new.exe");
+        File.Copy(ours, main); File.WriteAllBytes(main, Concat(File.ReadAllBytes(main), new byte[] { 0 }));   // an older, different build
+        File.SetLastWriteTimeUtc(main, DateTime.UtcNow.AddHours(-1));
+        File.Copy(ours, spare);
+        File.WriteAllText(Path.Combine(app, "MultiLauncher.exe.config"), "<configuration />");
+        File.WriteAllText(Path.Combine(app, "notours.exe"), "not a program of ours");
+        File.WriteAllText(Path.Combine(app, "MultiLauncher.exe.lnk"), "the user's own shortcut");
+        string oldExe = Path.Combine(bat, "Battalion.exe");
+        File.Copy(old, oldExe);
+        File.WriteAllText(oldExe + ".config", "<configuration />");
+        File.WriteAllText(Path.Combine(bat, "Battalion.lnk"), "shortcut");
+        File.WriteAllText(Path.Combine(bat, "README.md"), "kept");
+        File.WriteAllText(Path.Combine(bat, "source", "Program.cs"), "kept");
+        File.WriteAllText(Path.Combine(desk, "Battalion - launch all.lnk"), "shortcut");
+        File.WriteAllText(Path.Combine(desk, "Other.lnk"), "someone else's");
+        File.WriteAllText(Path.Combine(data, "config.xml"), "<Email>alice@example.com</Email>");
+        File.WriteAllText(Path.Combine(data, "battalion.log"), "alice@example.com");
+
+        // Running as the spare, newer copy.
+        var found = Cleanup.Find(spare, data, desk, oldExe, true);
+        var kinds = new List<string>();
+        foreach (var i in found) kinds.Add(i.Kind + ":" + Path.GetFileName(i.Path));
+        kinds.Sort(StringComparer.Ordinal);
+        Eq(string.Join(" ", kinds.ToArray()),
+            "DataFolder:Battalion OldProgram:Battalion.exe ReplaceMain:MultiLauncher.exe Shortcut:Battalion - launch all.lnk Shortcut:Battalion.lnk StartupEntry:Battalion",
+            "finds the old program, its shortcuts, its data and startup entry, and the older main copy - nothing else");
+        string sig = Cleanup.Signature(found);
+        Eq(Cleanup.Signature(Cleanup.Find(spare, data, desk, oldExe, true)), sig, "the same leftovers give the same fingerprint");
+        Check(Cleanup.Signature(Cleanup.Find(spare, data, desk, oldExe, false)) != sig, "different leftovers give a different one");
+        foreach (var i in found) Check(i.Say.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "what is shown names no account (" + i.Kind + ")");
+
+        string restartAs;
+        int failed = Cleanup.Remove(found, spare, out restartAs);
+        Check(failed == 0, "everything was removed");
+        Eq(restartAs, main, "the app is told to carry on as MultiLauncher.exe");
+        Check(File.ReadAllBytes(main).Length == File.ReadAllBytes(spare).Length, "MultiLauncher.exe is now this newer copy");
+        Check(!File.Exists(oldExe) && !File.Exists(oldExe + ".config") && !File.Exists(Path.Combine(bat, "Battalion.lnk")), "the old program, its config and its shortcut are gone");
+        Check(File.Exists(Path.Combine(bat, "README.md")) && File.Exists(Path.Combine(bat, "source", "Program.cs")), "the old folder's other files are left alone");
+        Check(!File.Exists(Path.Combine(desk, "Battalion - launch all.lnk")) && File.Exists(Path.Combine(desk, "Other.lnk")), "only the old desktop shortcut is gone");
+        Check(!Directory.Exists(data), "the old settings folder is gone");
+        Check(File.Exists(Path.Combine(app, "notours.exe")) && File.Exists(Path.Combine(app, "MultiLauncher.exe.lnk")) && File.Exists(spare), "files that are not leftovers are untouched");
+        Check(Startup.IsEnabled() && Startup.IsCurrent(), "the startup entry now names MultiLauncher.exe, not the spare copy");
+        Startup.ExeOverride = null;
+        Startup.Disable();
+
+        // Carrying on as MultiLauncher.exe: the spare copy is the only leftover.
+        var second = Cleanup.Find(main, data, desk, null, false);
+        Check(second.Count == 1 && second[0].Kind == CleanupKind.OtherCopy && Path.GetFileName(second[0].Path) == "MultiLauncher-new.exe", "then only the spare copy is left to tidy");
+        Check(Cleanup.Remove(second, main, out restartAs) == 0 && restartAs == null && !File.Exists(spare), "and it goes");
+        Check(File.Exists(main) && File.Exists(Path.Combine(app, "MultiLauncher.exe.config")), "the main copy and its config stay");
+        Check(Cleanup.Find(main, data, desk, null, false).Count == 0, "nothing left to clean up");
+
+        // A spare copy that is OLDER than MultiLauncher.exe never replaces it.
+        File.Copy(ours, spare);
+        File.SetLastWriteTimeUtc(spare, DateTime.UtcNow.AddHours(-3));
+        var third = Cleanup.Find(spare, data, desk, null, false);
+        Check(third.Count == 0, "an older spare copy offers nothing (it never replaces or removes the main one)");
+        try { Directory.Delete(root, true); } catch { }
+    }
+
+    static byte[] Concat(byte[] a, byte[] b)
+    {
+        var o = new byte[a.Length + b.Length];
+        Array.Copy(a, o, a.Length); Array.Copy(b, 0, o, a.Length, b.Length);
+        return o;
     }
 
     // ---------------------------------------------------------------------------------
@@ -430,11 +521,16 @@ internal static class Tests
         logger.StartNewRun();
         var lines = new List<string>();
         logger.LineWritten += lines.Add;
-        var result = new LaunchEngine(cfg, logger, () => false).Run(false);
+        var phases = new List<string>();
+        var engine = new LaunchEngine(cfg, logger, () => false);
+        engine.Progress += (i, p) => { lock (phases) phases.Add(i + ":" + p); };
+        var result = engine.Run(false);
 
         string log = File.ReadAllText(logPath);
         Console.WriteLine(log);
         Check(!result.Failed, "run finished without an error");
+        Eq(string.Join(" ", phases.ToArray()), "0:Opening 0:Failed 1:Opening 1:Skipped 2:Opening 2:Skipped",
+            "the launch window is told where each account is (no window, not remembered, no password)");
         Check(result.Attempted == 3, "all three accounts were attempted");
         Check(log.IndexOf('@') < 0, "no '@' anywhere in the log");
         foreach (var w in new[] { "alice", "bob", "carol", "dave", "example" })

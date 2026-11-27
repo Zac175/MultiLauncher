@@ -161,6 +161,13 @@ namespace MultiLauncher
         /// <summary>Show shortened emails ("j***@g***.com") in the settings window.</summary>
         public bool HideEmails { get; set; }
 
+        /// <summary>Light windows instead of dark ones. Dark is the default.</summary>
+        public bool LightMode { get; set; }
+
+        /// <summary>Fingerprint of the leftovers from older versions the user chose to keep,
+        /// so the clean-up question is not asked again until something new turns up.</summary>
+        public string CleanupSkipped { get; set; }
+
         /// <summary>True if loading changed what should be on disk (a plain email or an
         /// old-format password was found), so the file must be rewritten.</summary>
         [XmlIgnore]

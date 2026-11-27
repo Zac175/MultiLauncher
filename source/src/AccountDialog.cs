@@ -14,11 +14,15 @@ namespace MultiLauncher
         private TextBox _label;
         private TextBox _email;
         private TextBox _password;
-        private CheckBox _showPw;
-        private CheckBox _forgetPw;
-        private RadioButton _methodSaved;
-        private RadioButton _methodTyped;
+        private TickBox _showPw;
+        private TickBox _forgetPw;
+        private NavButton _methodSaved;
+        private NavButton _methodTyped;
         private Label _hint;
+
+        private const int WinW = 496, Pad = 20, FieldX = 150, FieldW = WinW - Pad - FieldX;
+
+        private static int S(int px) { return Theme.S(px); }
 
         public Account Result { get { return _account; } }
 
@@ -33,111 +37,112 @@ namespace MultiLauncher
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(444, 368);
-            Font = new Font("Segoe UI", 9f);
+            ShowInTaskbar = false;
+            Theme.ApplyWindow(this);
 
-            int labelX = 16, fieldX = 130, fieldW = 296, y = 18;
+            int y = 20;
 
-            AddLabel("Label (optional):", labelX, y + 3);
-            _label = new TextBox { Left = fieldX, Top = y, Width = fieldW, Text = account.Label ?? "" };
-            Controls.Add(_label);
-            y += 34;
+            AddLabel("Label (optional)", y);
+            _label = AddField(y, account.Label ?? "");
+            y += 38;
 
             // With "Hide emails" on, the saved email is not put on screen here either: the box
             // starts empty and leaving it empty keeps the saved one.
-            AddLabel(_emailHidden ? "New email:" : "Email:", labelX, y + 3);
-            _email = new TextBox { Left = fieldX, Top = y, Width = fieldW, Text = _emailHidden ? "" : (account.Email ?? "") };
-            Controls.Add(_email);
+            AddLabel(_emailHidden ? "New email" : "Email", y);
+            _email = AddField(y, _emailHidden ? "" : (account.Email ?? ""));
             if (_emailHidden)
             {
-                y += 24;
-                Controls.Add(new Label
-                {
-                    Left = fieldX, Top = y, Width = fieldW, Height = 18, ForeColor = Color.DimGray,
-                    Text = Redact.Mask(account.Email) + " is saved. Leave empty to keep it."
-                });
-                y += 24;
-                ClientSize = new Size(ClientSize.Width, ClientSize.Height + 14);
+                AddNote(y + 28, Redact.Mask(account.Email) + " is saved. Leave empty to keep it.");
+                y += 22;
             }
-            else y += 34;
+            y += 38;
 
             // A saved password is never loaded back into this window: the box starts empty
             // and only what is typed here now can be shown. Leaving it empty keeps the saved one.
-            AddLabel(_hadPassword ? "New password:" : "Password:", labelX, y + 3);
-            _password = new TextBox { Left = fieldX, Top = y, Width = fieldW, UseSystemPasswordChar = true };
-            Controls.Add(_password);
-            y += 30;
+            AddLabel(_hadPassword ? "New password" : "Password", y);
+            _password = AddField(y, "");
+            _password.UseSystemPasswordChar = true;
+            y += 32;
 
-            _showPw = new CheckBox { Left = fieldX, Top = y, Width = 130, Text = "Show what I type", Height = 22 };
+            _showPw = new TickBox("Show what I type") { Bounds = new Rectangle(S(FieldX), S(y), S(146), S(24)), BackColor = Theme.Ground };
             _showPw.CheckedChanged += (s, e) => _password.UseSystemPasswordChar = !_showPw.Checked;
             Controls.Add(_showPw);
 
-            _forgetPw = new CheckBox { Left = fieldX + 136, Top = y, Width = fieldW - 136, Text = "Forget the saved one", Height = 22, Visible = _hadPassword };
+            _forgetPw = new TickBox("Forget the saved one") { Bounds = new Rectangle(S(FieldX + 146), S(y), S(FieldW - 146), S(24)), BackColor = Theme.Ground, Visible = _hadPassword };
             _forgetPw.CheckedChanged += (s, e) => { _password.Enabled = !_forgetPw.Checked; if (_forgetPw.Checked) _password.Text = ""; };
             Controls.Add(_forgetPw);
-            y += 24;
+            y += 26;
 
-            Controls.Add(new Label
-            {
-                Left = fieldX, Top = y, Width = fieldW, Height = 18, ForeColor = Color.DimGray,
-                Text = _hadPassword ? "A password is saved. Leave empty to keep it." : "No password is saved for this account."
-            });
+            AddNote(y, _hadPassword ? "A password is saved. Leave empty to keep it." : "No password is saved for this account.");
             y += 34;
 
-            var gb = new GroupBox { Left = labelX, Top = y, Width = 412, Height = 84, Text = "How should this account sign in?" };
-            _methodSaved = new RadioButton
-            {
-                Left = 12, Top = 24, Width = 392, Height = 22,
-                Text = "Saved session  -  no password needed (most reliable)"
-            };
-            _methodTyped = new RadioButton
-            {
-                Left = 12, Top = 50, Width = 392, Height = 22,
-                Text = "Type email && password  -  automatic (clicks Switch account, fills both)"
-            };
-            _methodSaved.CheckedChanged += (s, e) => UpdateHint();
-            _methodTyped.CheckedChanged += (s, e) => UpdateHint();
-            gb.Controls.Add(_methodSaved);
-            gb.Controls.Add(_methodTyped);
-            Controls.Add(gb);
-            y += 92;
+            var cap = Theme.MakeLabel("How this account signs in", Theme.Small, Theme.Gold);
+            cap.Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(18));
+            Controls.Add(cap);
+            y += 24;
 
-            _hint = new Label { Left = labelX, Top = y, Width = 412, Height = 52, ForeColor = Color.DimGray };
+            _methodSaved = new NavButton("Saved session: no password needed, the most reliable") { Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(32)), Under = Theme.Btn, Framed = true };
+            y += 36;
+            _methodTyped = new NavButton("Typed: the email and password are filled in for you") { Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(32)), Under = Theme.Btn, Framed = true };
+            y += 42;
+            _methodSaved.Click += (s, e) => SetMethod(false);
+            _methodTyped.Click += (s, e) => SetMethod(true);
+            Controls.Add(_methodSaved);
+            Controls.Add(_methodTyped);
+
+            _hint = Theme.MakeLabel("", Theme.Small, Theme.Dim);
+            _hint.Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(72));
             Controls.Add(_hint);
+            y += 82;
 
-            int btnTop = ClientSize.Height - 42;
-            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 260, Top = btnTop, Width = 80 };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 346, Top = btnTop, Width = 80 };
+            var cancel = new ActionButton("Cancel") { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(S(WinW - Pad - 96), S(y), S(96), S(30)) };
+            var ok = new ActionButton("Save", true) { DialogResult = DialogResult.OK, Bounds = new Rectangle(S(WinW - Pad - 96 - 8 - 96), S(y), S(96), S(30)) };
             ok.Click += OnOk;
             Controls.Add(ok);
             Controls.Add(cancel);
             AcceptButton = ok;
             CancelButton = cancel;
 
-            if (account.Method == LoginMethod.SavedSession) _methodSaved.Checked = true;
-            else _methodTyped.Checked = true;
-            UpdateHint();
-
-            Theme.Apply(this);
+            ClientSize = new Size(S(WinW), S(y + 30 + 18));
+            SetMethod(account.Method != LoginMethod.SavedSession);
         }
 
-        private void AddLabel(string text, int x, int y)
+        private void AddLabel(string text, int y)
         {
-            Controls.Add(new Label { Text = text, Left = x, Top = y, Width = 110, Height = 20 });
+            var l = Theme.MakeLabel(text, Theme.Body, Theme.Text);
+            l.Bounds = new Rectangle(S(Pad), S(y + 2), S(FieldX - Pad - 6), S(22));
+            Controls.Add(l);
         }
 
-        private void UpdateHint()
+        private void AddNote(int y, string text)
         {
-            if (_methodTyped.Checked)
-                _hint.Text = "The login window is opened and filled in for you - it clicks \"Switch account\" " +
+            var l = Theme.MakeLabel(text, Theme.Small, Theme.Dim);
+            l.Bounds = new Rectangle(S(FieldX), S(y), S(FieldW), S(18));
+            Controls.Add(l);
+        }
+
+        private TextBox AddField(int y, string text)
+        {
+            var t = new TextBox { Bounds = new Rectangle(S(FieldX), S(y), S(FieldW), S(26)), Text = text };
+            Theme.StyleInput(t);
+            Controls.Add(t);
+            return t;
+        }
+
+        private bool IsTyped { get { return _methodTyped.Selected; } }
+
+        private void SetMethod(bool typed)
+        {
+            _methodTyped.Selected = typed;
+            _methodSaved.Selected = !typed;
+            if (typed)
+                _hint.Text = "The login window is opened and filled in for you: it clicks \"Switch account\" " +
                              "if the wrong email is shown, enters this email, then the password, and ticks \"Keep me " +
                              "logged in\". You still approve any two-factor prompt on your phone.";
             else
                 _hint.Text = "Uses Blizzard's \"Keep me logged in\" token. Sign this account in once with that box " +
-                             "checked; no password is stored or typed. Most reliable for several accounts.";
+                             "ticked; no password is stored or typed.";
         }
-
-        private bool IsTyped { get { return _methodTyped.Checked; } }
 
         private void OnOk(object sender, EventArgs e)
         {
@@ -163,7 +168,7 @@ namespace MultiLauncher
 
             _account.Label = _label.Text.Trim();
             if (!keepEmail) _account.Email = email;
-            _account.Method = _methodTyped.Checked ? LoginMethod.TypeEmailPassword : LoginMethod.SavedSession;
+            _account.Method = IsTyped ? LoginMethod.TypeEmailPassword : LoginMethod.SavedSession;
 
             // The stored password is only replaced when a new one was typed, or removed when
             // asked. It is never read back, so one that can't be opened here isn't clobbered.
