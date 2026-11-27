@@ -272,7 +272,7 @@ compiler that targets .NET Framework 4.8, referencing `System.Windows.Forms`,
 3. Build, copy `source/dist/MultiLauncher.exe` over the one at the top of the
    repository, commit and push.
 
-There is no release step. The download on https://zac175.github.io/ is the exe
+There is no release step. The download on https://zacaddons.com/ is the exe
 on the main branch, and the version and its notes are read from `CHANGELOG.md`,
 so the site follows a push by itself within a few minutes.
 
