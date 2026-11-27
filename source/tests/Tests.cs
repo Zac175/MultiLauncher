@@ -1,0 +1,458 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using MultiLauncher;
+
+// Test harness for the app's logic, compiled together with src/*.cs and run with Mono
+// (see run.sh). No WinForms; DPAPI is replaced by a stand-in so it runs off Windows.
+// Covers the byte-faithful Battle.net.config editing, the settings file (nothing that
+// names an account may be readable in it), carrying over the old version's settings,
+// the log scrubbing, and the encrypted config copies.
+//
+//   mono Tests.exe            the quick checks
+//   mono Tests.exe --engine   also runs the real launch engine against a fake Battle.net
+//                             (about a minute) and checks what it logged
+internal static class Tests
+{
+    static int failures = 0;
+    static int checks = 0;
+
+    static void Check(bool cond, string name)
+    {
+        checks++;
+        if (!cond) { failures++; Console.WriteLine("  FAIL: " + name); }
+        else Console.WriteLine("  ok:   " + name);
+    }
+
+    static void Eq(string a, string b, string name)
+    {
+        Check(a == b, name + (a == b ? "" : string.Format("  (got=<{0}> want=<{1}>)", a, b)));
+    }
+
+    // A realistic-looking Battle.net.config (indented JSON, extra keys, a decoy key).
+    const string Sample =
+"{\n" +
+"    \"Client\": {\n" +
+"        \"Install\": { \"Path\": \"C:\\\\ProgramData\\\\Battle.net\" },\n" +
+"        \"SavedAccountNames\": \"alice@example.com,bob@example.com,carol@example.com\",\n" +
+"        \"SavedAccountNamesBackup\": \"decoy@example.com\",\n" +
+"        \"AllowMultipleInstances\": \"true\",\n" +
+"        \"Sound\": { \"Enabled\": \"true\" }\n" +
+"    },\n" +
+"    \"User\": { \"Region\": \"US\" }\n" +
+"}\n";
+
+    // Everything in Sample except the SavedAccountNames *value*, so we can prove
+    // an edit touched nothing else.
+    static string Skeleton(string text)
+    {
+        var rx = new System.Text.RegularExpressions.Regex("(\"SavedAccountNames\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)*)(\")");
+        return rx.Replace(text, m => m.Groups[1].Value + "<<>>" + m.Groups[3].Value, 1);
+    }
+
+    // Stand-in for DPAPI: reversible, tied to the entropy (a blob made with one entropy
+    // can't be opened with another), and the output never contains the input.
+    sealed class FakeProtector : IProtector
+    {
+        static byte[] Key(byte[] entropy)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create()) return sha.ComputeHash(entropy);
+        }
+        public byte[] Protect(byte[] data, byte[] entropy)
+        {
+            byte[] k = Key(entropy);
+            var o = new byte[data.Length + 4];
+            Array.Copy(k, 0, o, 0, 4);
+            for (int i = 0; i < data.Length; i++) o[i + 4] = (byte)(data[i] ^ k[4 + (i % 28)] ^ 0xA5);
+            return o;
+        }
+        public byte[] Unprotect(byte[] data, byte[] entropy)
+        {
+            byte[] k = Key(entropy);
+            if (data.Length < 4) throw new System.Security.Cryptography.CryptographicException("bad blob");
+            for (int i = 0; i < 4; i++)
+                if (data[i] != k[i]) throw new System.Security.Cryptography.CryptographicException("wrong key");
+            var o = new byte[data.Length - 4];
+            for (int i = 0; i < o.Length; i++) o[i] = (byte)(data[i + 4] ^ k[4 + (i % 28)] ^ 0xA5);
+            return o;
+        }
+    }
+
+    // A password blob exactly as the old version wrote it.
+    static string LegacyBlob(string plain)
+    {
+        return Convert.ToBase64String(Crypto.Protector.Protect(
+            Encoding.UTF8.GetBytes(plain), Encoding.UTF8.GetBytes("Battalion::bnet-multilaunch::v1")));
+    }
+
+    static string TempDir(string tag)
+    {
+        string d = Path.Combine(Path.GetTempPath(), "ml_" + tag + "_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    static void Main(string[] args)
+    {
+        Crypto.Protector = new FakeProtector();
+
+        Console.WriteLine("== BattleNet.GetSavedAccounts ==");
+        var list = BattleNet.GetSavedAccounts(Sample);
+        Check(list != null && list.Count == 3, "parsed 3 accounts");
+        Eq(list[0], "alice@example.com", "first is alice");
+        Eq(list[2], "carol@example.com", "third is carol");
+
+        Console.WriteLine("== SetFirstAccount (found) ==");
+        var cfg = new BattleNet.RawConfig { Text = Sample, HasBom = false };
+        string skelBefore = Skeleton(cfg.Text);
+        bool found = BattleNet.SetFirstAccount(cfg, "bob@example.com");
+        Check(found, "bob found");
+        var after = BattleNet.GetSavedAccounts(cfg.Text);
+        Eq(string.Join(",", after.ToArray()), "bob@example.com,alice@example.com,carol@example.com", "bob moved to front, order preserved");
+        Eq(Skeleton(cfg.Text), skelBefore, "only SavedAccountNames value changed (rest byte-identical)");
+        // decoy + multi-instance keys untouched
+        Check(cfg.Text.Contains("\"SavedAccountNamesBackup\": \"decoy@example.com\""), "decoy key intact");
+        Check(cfg.Text.Contains("\"AllowMultipleInstances\": \"true\""), "multi-instance key intact");
+
+        Console.WriteLine("== SetFirstAccount (case-insensitive) ==");
+        var cfg2 = new BattleNet.RawConfig { Text = Sample, HasBom = false };
+        Check(BattleNet.SetFirstAccount(cfg2, "CAROL@example.com"), "carol found case-insensitively");
+        Eq(BattleNet.GetSavedAccounts(cfg2.Text)[0], "carol@example.com", "carol now first (original casing kept)");
+
+        Console.WriteLine("== SetFirstAccount (not found) ==");
+        var cfg3 = new BattleNet.RawConfig { Text = Sample, HasBom = false };
+        bool nf = BattleNet.SetFirstAccount(cfg3, "nobody@example.com");
+        Check(!nf, "unknown account returns false");
+        Eq(cfg3.Text, Sample, "text unchanged when account not found");
+
+        Console.WriteLine("== Blank then restore (round-trip) ==");
+        var cfg4 = new BattleNet.RawConfig { Text = Sample, HasBom = false };
+        Check(BattleNet.SetSavedAccounts(cfg4, new string[0]), "blanking succeeds");
+        var blanked = BattleNet.GetSavedAccounts(cfg4.Text);
+        Check(blanked != null && blanked.Count == 0, "blanked list is empty (not null)");
+        Check(BattleNet.SetSavedAccounts(cfg4, list), "restore list");
+        Eq(BattleNet.GetSavedAccounts(cfg4.Text)[0], "alice@example.com", "restored original order");
+        Eq(Skeleton(cfg4.Text), Skeleton(Sample), "round-trip left rest of file identical");
+
+        Console.WriteLine("== Key absent ==");
+        string noKey = "{ \"Client\": { \"Sound\": { \"Enabled\": \"true\" } } }";
+        Check(BattleNet.GetSavedAccounts(noKey) == null, "absent key -> null");
+        var cfg5 = new BattleNet.RawConfig { Text = noKey, HasBom = false };
+        Check(!BattleNet.SetSavedAccounts(cfg5, new[] { "x@y.com" }), "SetSavedAccounts on absent key -> false");
+        Check(!BattleNet.SetFirstAccount(cfg5, "x@y.com"), "SetFirstAccount on absent key -> false");
+
+        Console.WriteLine("== DetectMultipleInstances ==");
+        Check(BattleNet.DetectMultipleInstances(Sample) == true, "detects enabled");
+        Check(BattleNet.DetectMultipleInstances(Sample.Replace("\"AllowMultipleInstances\": \"true\"", "\"AllowMultipleInstances\": \"false\"")) == false, "detects disabled");
+        Check(BattleNet.DetectMultipleInstances(noKey) == null, "absent -> null");
+
+        Console.WriteLine("== JSON escaping robustness ==");
+        var cfg6 = new BattleNet.RawConfig { Text = Sample, HasBom = false };
+        // an odd value containing a quote and backslash must survive a set->get round trip
+        BattleNet.SetSavedAccounts(cfg6, new[] { "we\\ird\"name@x.com", "b@x.com" });
+        var odd = BattleNet.GetSavedAccounts(cfg6.Text);
+        Eq(odd[0], "we\\ird\"name@x.com", "escaped value round-trips");
+        Eq(odd[1], "b@x.com", "second value intact");
+
+        Console.WriteLine("== BOM preservation via file I/O ==");
+        string tmp = Path.GetTempFileName();
+        byte[] withBom = Encoding.UTF8.GetPreamble();
+        var full = new List<byte>(withBom);
+        full.AddRange(new UTF8Encoding(false).GetBytes(Sample));
+        File.WriteAllBytes(tmp, full.ToArray());
+        var read = BattleNet.ReadConfig(tmp);
+        Check(read.HasBom, "BOM detected on read");
+        BattleNet.SetFirstAccount(read, "bob@example.com");
+        BattleNet.WriteConfig(tmp, read);
+        byte[] back = File.ReadAllBytes(tmp);
+        Check(back.Length >= 3 && back[0] == 0xEF && back[1] == 0xBB && back[2] == 0xBF, "BOM preserved on write");
+        Eq(BattleNet.GetSavedAccounts(new UTF8Encoding(false).GetString(back))[0], "bob@example.com", "value written correctly with BOM");
+        File.Delete(tmp);
+
+        Console.WriteLine("== No-BOM stays no-BOM ==");
+        string tmp2 = Path.GetTempFileName();
+        File.WriteAllBytes(tmp2, new UTF8Encoding(false).GetBytes(Sample));
+        var read2 = BattleNet.ReadConfig(tmp2);
+        Check(!read2.HasBom, "no BOM detected");
+        BattleNet.WriteConfig(tmp2, read2);
+        byte[] back2 = File.ReadAllBytes(tmp2);
+        Check(!(back2.Length >= 3 && back2[0] == 0xEF && back2[1] == 0xBB && back2[2] == 0xBF), "no BOM added");
+        File.Delete(tmp2);
+
+        Console.WriteLine("== Config XML round-trip ==");
+        var c = new AppConfig();
+        c.BattleNetExe = "C:\\Program Files (x86)\\Battle.net\\Battle.net.exe";
+        c.Accounts.Add(new Account { Label = "Main", Email = "alice@example.com", Method = LoginMethod.SavedSession, EncryptedPassword = "" });
+        c.Accounts.Add(new Account { Label = "Alt", Email = "bob@example.com", Method = LoginMethod.TypePassword, EncryptedPassword = "QUJD" });
+        c.Accounts.Add(new Account { Label = "Third", Email = "carol@example.com", Method = LoginMethod.TypeEmailPassword, EncryptedPassword = "" });
+        c.StaggerSeconds = 30; c.InitialDelaySeconds = 15; c.TypeDelaySeconds = 8;
+        c.CloseExistingFirst = true; c.RunAtStartup = true;
+        string cfgTmp = Path.GetTempFileName();
+        c.SaveTo(cfgTmp);
+        var loaded = AppConfig.LoadFrom(cfgTmp);
+        Check(loaded.Accounts.Count == 3, "3 accounts round-tripped");
+        Eq(loaded.Accounts[0].Email, "alice@example.com", "account0 email");
+        Check(loaded.Accounts[1].Method == LoginMethod.TypePassword, "account1 method = TypePassword");
+        Check(loaded.Accounts[2].Method == LoginMethod.TypeEmailPassword, "account2 method = TypeEmailPassword");
+        Eq(loaded.Accounts[1].EncryptedPassword, "QUJD", "encrypted blob round-trips verbatim");
+        Check(loaded.StaggerSeconds == 30 && loaded.InitialDelaySeconds == 15, "timing round-trips");
+        Check(loaded.CloseExistingFirst && loaded.RunAtStartup, "bools round-trip");
+        File.Delete(cfgTmp);
+
+        Console.WriteLine("== Clamp bounds ==");
+        var cc = new AppConfig();
+        cc.StaggerSeconds = 1; cc.InitialDelaySeconds = 99999; cc.TypeDelaySeconds = 0;
+        cc.Clamp();
+        Check(cc.StaggerSeconds == 2, "stagger clamped up to 2");
+        Check(cc.InitialDelaySeconds == 600, "initial delay clamped to 600");
+        Check(cc.TypeDelaySeconds == 2, "type delay clamped up to 2");
+
+        Console.WriteLine("== Corrupt config is preserved, not silently lost ==");
+        string badDir = TempDir("bad");
+        string badCfg = Path.Combine(badDir, "config.xml");
+        File.WriteAllText(badCfg, "<<< this is not valid xml >>>");
+        var recovered = AppConfig.LoadFrom(badCfg);
+        Check(recovered.Accounts.Count == 0, "unparseable config -> empty config (no crash)");
+        var backups = Directory.GetFiles(badDir, "config.xml.corrupt-*.bak");
+        Check(backups.Length == 1, "corrupt config was backed up, not destroyed");
+        try { Directory.Delete(badDir, true); } catch { }
+
+        Console.WriteLine("== Atomic write leaves no temp file behind ==");
+        string awPath = Path.GetTempFileName();
+        File.WriteAllText(awPath, Sample);
+        var aw = BattleNet.ReadConfig(awPath);
+        BattleNet.SetFirstAccount(aw, "carol@example.com");
+        BattleNet.WriteConfig(awPath, aw);
+        Check(!File.Exists(awPath + BattleNet.TempSuffix), "no leftover temp file after write");
+        Eq(BattleNet.GetSavedAccounts(File.ReadAllText(awPath))[0], "carol@example.com", "atomic write applied the change");
+        File.Delete(awPath);
+
+        SecurityTests();
+        if (Array.IndexOf(args, "--engine") >= 0) EngineTest();
+
+        Console.WriteLine();
+        Console.WriteLine(string.Format("{0} checks, {1} failure(s).", checks, failures));
+        Environment.Exit(failures == 0 ? 0 : 1);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Nothing that names an account may be readable on disk.
+    // ---------------------------------------------------------------------------------
+    static void SecurityTests()
+    {
+        Console.WriteLine("== Settings file holds no readable email or password ==");
+        string dir = TempDir("sec");
+        string path = Path.Combine(dir, "config.xml");
+        var c = new AppConfig();
+        c.Accounts.Add(new Account { Label = "Main", Email = "alice@example.com", Method = LoginMethod.SavedSession });
+        var typed = new Account { Label = "", Email = "Bob.Smith+wow@mail.example.org", Method = LoginMethod.TypeEmailPassword };
+        typed.SetPassword("hunter2!Pw");
+        c.Accounts.Add(typed);
+        c.Accounts.Add(new Account { Label = "Phone login", Email = "+15551234567", Method = LoginMethod.SavedSession });
+        c.SaveTo(path);
+        string text = File.ReadAllText(path);
+        Check(text.IndexOf("alice", StringComparison.OrdinalIgnoreCase) < 0, "no 'alice' in the file");
+        Check(text.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "no email domain in the file");
+        Check(text.IndexOf("Bob.Smith", StringComparison.OrdinalIgnoreCase) < 0, "no second email in the file");
+        Check(text.IndexOf("5551234567", StringComparison.Ordinal) < 0, "no phone login in the file");
+        Check(text.IndexOf("hunter2", StringComparison.Ordinal) < 0, "no password in the file");
+        Check(text.IndexOf('@') < 0, "no '@' anywhere in the file");
+        Check(text.Contains("<EncryptedEmail>v2:"), "email stored as an encrypted blob");
+        Check(text.Contains("<EncryptedPassword>v2:"), "password stored as an encrypted blob");
+        Check(!text.Contains("<Email>") && !text.Contains("<LegacyEmail>"), "no plain <Email> element written");
+        Check(text.Contains("<Config"), "root element is <Config>");
+
+        var back = AppConfig.LoadFrom(path);
+        Check(back.Accounts.Count == 3, "3 accounts read back");
+        Eq(back.Accounts[0].Email, "alice@example.com", "email 1 reads back");
+        Eq(back.Accounts[1].Email, "Bob.Smith+wow@mail.example.org", "email 2 reads back");
+        Eq(back.Accounts[2].Email, "+15551234567", "phone login reads back");
+        Eq(new string(back.Accounts[1].GetPasswordChars()), "hunter2!Pw", "password reads back");
+        Check(back.Accounts[1].PasswordUsable && !back.Accounts[0].PasswordUsable, "PasswordUsable is right");
+        Check(!back.NeedsSave, "a current file needs no rewrite");
+
+        Console.WriteLine("== Old version's settings are carried over and encrypted ==");
+        string oldDir = TempDir("old"), newDir = TempDir("new");
+        string oldPath = Path.Combine(oldDir, "config.xml"), newPath = Path.Combine(newDir, "config.xml");
+        string legacyXml =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<BattalionConfig xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n" +
+            "  <BattleNetExe>C:\\Program Files (x86)\\Battle.net\\Battle.net.exe</BattleNetExe>\n" +
+            "  <Accounts>\n" +
+            "    <Account>\n      <Label>Main</Label>\n      <Email>alice@example.com</Email>\n      <EncryptedPassword />\n      <Method>SavedSession</Method>\n    </Account>\n" +
+            "    <Account>\n      <Label />\n      <Email>bob@example.com</Email>\n      <EncryptedPassword>" + LegacyBlob("s3cret-old") + "</EncryptedPassword>\n      <Method>TypeEmailPassword</Method>\n    </Account>\n" +
+            "    <Account>\n      <Label>Alt</Label>\n      <Email>carol@example.com</Email>\n      <EncryptedPassword>" + LegacyBlob("pw3") + "</EncryptedPassword>\n      <Method>TypePassword</Method>\n    </Account>\n" +
+            "  </Accounts>\n" +
+            "  <InitialDelaySeconds>15</InitialDelaySeconds>\n  <StaggerSeconds>30</StaggerSeconds>\n  <TypeDelaySeconds>8</TypeDelaySeconds>\n" +
+            "  <CloseExistingFirst>true</CloseExistingFirst>\n  <SkipIfRunning>false</SkipIfRunning>\n  <RestoreOrderWhenDone>true</RestoreOrderWhenDone>\n" +
+            "  <RunAtStartup>true</RunAtStartup>\n  <BackgroundInput>true</BackgroundInput>\n" +
+            "</BattalionConfig>\n";
+        File.WriteAllText(oldPath, legacyXml);
+        var moved = AppConfig.Load(newPath, oldPath);
+        Check(moved.Accounts.Count == 3, "all 3 accounts carried over");
+        Eq(moved.Accounts[0].Email, "alice@example.com", "email carried over");
+        Eq(moved.Accounts[0].Label, "Main", "label carried over");
+        Eq(new string(moved.Accounts[1].GetPasswordChars()), "s3cret-old", "old password still opens");
+        Check(moved.Accounts[1].EncryptedPassword.StartsWith("v2:"), "old password re-protected in the current form");
+        Check(moved.Accounts[2].Method == LoginMethod.TypePassword, "method carried over");
+        Check(moved.StaggerSeconds == 30 && moved.InitialDelaySeconds == 15 && moved.TypeDelaySeconds == 8, "timing carried over");
+        Check(moved.CloseExistingFirst && !moved.SkipIfRunning && moved.RunAtStartup && moved.BackgroundInput, "options carried over");
+        Check(!moved.HideEmails, "new option starts off");
+        Check(File.Exists(newPath), "new settings file written");
+        string newText = File.ReadAllText(newPath);
+        Check(newText.IndexOf('@') < 0 && newText.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "new file has no readable email");
+        Check(newText.IndexOf("s3cret", StringComparison.Ordinal) < 0, "new file has no readable password");
+        Eq(File.ReadAllText(oldPath), legacyXml, "old file left exactly as it was");
+        var again = AppConfig.Load(newPath, oldPath);
+        Eq(again.Accounts[1].Email, "bob@example.com", "second load reads the new file");
+        Eq(new string(again.Accounts[2].GetPasswordChars()), "pw3", "second load: password opens");
+
+        Console.WriteLine("== A plain email found in the current file is rewritten at once ==");
+        string inDir = TempDir("inplace");
+        string inPath = Path.Combine(inDir, "config.xml");
+        File.WriteAllText(inPath, legacyXml.Replace("BattalionConfig", "Config"));
+        var fixedUp = AppConfig.Load(inPath, null);
+        Eq(fixedUp.Accounts[2].Email, "carol@example.com", "email read from the plain element");
+        string inText = File.ReadAllText(inPath);
+        Check(inText.IndexOf('@') < 0, "file rewritten without the plain emails");
+        Check(inText.Contains("<EncryptedEmail>v2:"), "file now holds encrypted emails");
+
+        Console.WriteLine("== Blobs this user can't open are kept, not destroyed ==");
+        string fDir = TempDir("foreign");
+        string fPath = Path.Combine(fDir, "config.xml");
+        string foreignEmail = "v2:" + Convert.ToBase64String(new byte[] { 9, 9, 9, 9, 1, 2, 3 });
+        string foreignPw = Convert.ToBase64String(new byte[] { 7, 7, 7, 7, 4, 5, 6 });
+        File.WriteAllText(fPath, "<Config><Accounts><Account><Label>X</Label><EncryptedEmail>" + foreignEmail +
+            "</EncryptedEmail><EncryptedPassword>" + foreignPw + "</EncryptedPassword><Method>TypeEmailPassword</Method></Account></Accounts></Config>");
+        var foreign = AppConfig.LoadFrom(fPath);
+        Check(foreign.Accounts.Count == 1, "file from another user loads");
+        Eq(foreign.Accounts[0].Email, "", "unreadable email shows as empty");
+        Check(foreign.Accounts[0].GetPasswordChars().Length == 0 && !foreign.Accounts[0].PasswordUsable, "unreadable password is not usable");
+        foreign.SaveTo(fPath);
+        string fText = File.ReadAllText(fPath);
+        Check(fText.Contains(foreignEmail) && fText.Contains(foreignPw), "both blobs survive a save untouched");
+
+        Console.WriteLine("== Redact.Scrub ==");
+        Redact.Forget();
+        Eq(Redact.Scrub("Entering email 'jane.doe+x@mail.example.co.uk' now"), "Entering email '<email>' now", "email removed");
+        Eq(Redact.Scrub("[text] \"JANE@EXAMPLE.COM \" @(1,2 3x4)"), "[text] \"<email> \" @(1,2 3x4)", "email in an element name removed, geometry kept");
+        Eq(Redact.Scrub("button \"Zacky#12345\" here"), "button \"<battletag>\" here", "BattleTag removed");
+        Eq(Redact.Scrub("[role#12] \"Log In\" @(5,6 7x8)"), "[role#12] \"Log In\" @(5,6 7x8)", "role numbers and plain names untouched");
+        Eq(Redact.Scrub("Launcher window is up (pid 12345)."), "Launcher window is up (pid 12345).", "ordinary line untouched");
+        Redact.Remember("+15551234567");
+        Redact.Remember("SomeLoginName");
+        Eq(Redact.Scrub("shows +15551234567 and someloginname"), "shows <account> and <account>", "registered login names removed, any case");
+        Redact.Remember("ab");
+        Eq(Redact.Scrub("cab abba"), "cab abba", "names under 3 characters are not registered");
+        Redact.Forget();
+
+        Console.WriteLine("== Redact.Mask ==");
+        Eq(Redact.Mask("alice@example.com"), "a***@e***.com", "email masked");
+        Eq(Redact.Mask("+15551234567"), "+1***", "non-email masked");
+        Eq(Redact.Mask(""), "", "empty stays empty");
+        Check(Redact.Mask("bob@mail.example.org").IndexOf("ob") < 0 && Redact.Mask("bob@mail.example.org").IndexOf("mail") < 0, "mask shows neither name nor domain");
+
+        Console.WriteLine("== Logger never writes an account name ==");
+        string logDir = TempDir("log");
+        string logPath = Path.Combine(logDir, "launch.log");
+        var logger = new Logger(logPath);
+        var seen = new List<string>();
+        logger.LineWritten += seen.Add;
+        Redact.Remember("alice@example.com");
+        logger.Log("--- Account 1/2: {0} ---", "alice@example.com");
+        logger.Log("Battle.net currently remembers: alice@example.com, bob@example.com");
+        logger.Log("   [text] \"" + "ALICE@example.com " + "\" @(10,20 30x40)");
+        string logText = File.ReadAllText(logPath);
+        Check(logText.IndexOf('@') == logText.IndexOf("@(") && logText.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "log file holds no email");
+        Check(seen.Count == 3 && string.Join("\n", seen.ToArray()).IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "progress window lines hold no email");
+        logger.StartNewRun();
+        Check(File.Exists(Path.Combine(logDir, "launch.prev.log")) && !File.Exists(logPath), "previous run kept as launch.prev.log");
+        Redact.Forget();
+
+        Console.WriteLine("== Copies of Battle.net's config are encrypted and restore exactly ==");
+        string bDir = TempDir("bak");
+        string bnetCfg = Path.Combine(bDir, "Battle.net.config");
+        string bak = Path.Combine(bDir, "bnet-config.lastrun.bin");
+        var withBom2 = new List<byte>(Encoding.UTF8.GetPreamble());
+        withBom2.AddRange(new UTF8Encoding(false).GetBytes(Sample));
+        File.WriteAllBytes(bnetCfg, withBom2.ToArray());
+        BattleNet.BackupConfig(bnetCfg, bak);
+        string bakText = Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(bak));
+        Check(bakText.IndexOf("alice", StringComparison.OrdinalIgnoreCase) < 0 && bakText.IndexOf("example.com", StringComparison.OrdinalIgnoreCase) < 0
+              && bakText.IndexOf("SavedAccountNames", StringComparison.Ordinal) < 0, "copy holds nothing readable");
+        Check(!File.Exists(bak + ".tmp"), "no temp file left beside the copy");
+        File.WriteAllText(bnetCfg, "{ \"broken\": true }");
+        BattleNet.RestoreBackup(bak, bnetCfg);
+        byte[] restored = File.ReadAllBytes(bnetCfg);
+        bool same = restored.Length == withBom2.Count;
+        for (int i = 0; same && i < restored.Length; i++) same = restored[i] == withBom2[i];
+        Check(same, "restore gives back the file byte for byte (BOM included)");
+        Check(!File.Exists(bnetCfg + BattleNet.TempSuffix), "no temp file left beside Blizzard's config");
+
+        Console.WriteLine("== Old version's leftovers can be removed ==");
+        string lDir = TempDir("legacy");
+        File.WriteAllText(Path.Combine(lDir, "config.xml"), legacyXml);
+        File.WriteAllText(Path.Combine(lDir, "battalion.log"), "Account 1/2: alice@example.com");
+        File.WriteAllText(Path.Combine(lDir, "Battle.net.config.original.bak"), Sample);
+        File.SetAttributes(Path.Combine(lDir, "battalion.log"), FileAttributes.ReadOnly);
+        Check(Legacy.HasFiles(lDir), "leftovers detected");
+        Check(Legacy.RemoveFiles(lDir) == 0, "all leftovers deleted");
+        Check(!Legacy.HasFiles(lDir) && !Directory.Exists(lDir), "old folder is gone");
+        Check(!Legacy.HasFiles(Path.Combine(lDir, "nope")), "missing folder -> nothing to remove");
+
+        foreach (var d in new[] { dir, oldDir, newDir, inDir, fDir, logDir, bDir })
+            try { Directory.Delete(d, true); } catch { }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // The real launch engine, run against a fake Battle.net (a program that exits at
+    // once, so no launcher window ever appears), with a Battle.net.config in a temp HOME.
+    // It walks the saved-session path, the "not remembered" skip and the "no password"
+    // skip, then everything it logged is checked for account names.
+    // ---------------------------------------------------------------------------------
+    static void EngineTest()
+    {
+        Console.WriteLine("== Launch engine: nothing that names an account is logged (takes about a minute) ==");
+        string bnetCfg = AppPaths.BattleNetConfigPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(bnetCfg));
+        File.WriteAllText(bnetCfg, Sample);
+
+        var cfg = new AppConfig();
+        cfg.BattleNetExe = "/bin/true";
+        cfg.StaggerSeconds = 2; cfg.SkipIfRunning = false; cfg.RestoreOrderWhenDone = true;
+        cfg.Accounts.Add(new Account { Label = "", Email = "bob@example.com", Method = LoginMethod.SavedSession });
+        cfg.Accounts.Add(new Account { Label = "dave@example.com", Email = "dave@example.com", Method = LoginMethod.SavedSession });
+        cfg.Accounts.Add(new Account { Label = "Typed", Email = "carol@example.com", Method = LoginMethod.TypeEmailPassword });
+
+        string logPath = AppPaths.LogPath;
+        var logger = new Logger(logPath);
+        logger.StartNewRun();
+        var lines = new List<string>();
+        logger.LineWritten += lines.Add;
+        var result = new LaunchEngine(cfg, logger, () => false).Run(false);
+
+        string log = File.ReadAllText(logPath);
+        Console.WriteLine(log);
+        Check(!result.Failed, "run finished without an error");
+        Check(result.Attempted == 3, "all three accounts were attempted");
+        Check(log.IndexOf('@') < 0, "no '@' anywhere in the log");
+        foreach (var w in new[] { "alice", "bob", "carol", "dave", "example" })
+            Check(log.IndexOf(w, StringComparison.OrdinalIgnoreCase) < 0, "log has no '" + w + "'");
+        Check(log.Contains("remembers 3 account(s)"), "remembered accounts are counted, not listed");
+        Check(log.Contains("Account 1/3: account 1"), "an unlabelled account is named by its position");
+        Check(log.Contains("Account 2/3: \"<account>\""), "a label that is the email is scrubbed too");
+        Check(log.Contains("isn't in Battle.net's remembered accounts"), "not-remembered account was skipped");
+        Check(log.Contains("no password is stored"), "typed account without a password was skipped");
+        Check(string.Join("\n", lines.ToArray()).IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "progress window lines are clean too");
+
+        var after = BattleNet.GetSavedAccounts(File.ReadAllText(bnetCfg));
+        Eq(string.Join(",", after.ToArray()), "alice@example.com,bob@example.com,carol@example.com", "Battle.net's list is back in its original order");
+        Check(File.Exists(AppPaths.BnetOriginalBackup) && File.Exists(AppPaths.BnetLastRunBackup), "both config copies were taken");
+        string copy = Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(AppPaths.BnetLastRunBackup));
+        Check(copy.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "config copy holds nothing readable");
+        foreach (var f in Directory.GetFiles(AppPaths.DataDir))
+            Check(Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(f)).IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0,
+                "nothing readable in " + Path.GetFileName(f));
+    }
+}
