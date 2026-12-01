@@ -56,7 +56,8 @@ namespace MultiLauncher
                 var cfg = AppConfig.Load();
                 Theme.Use(cfg.LightMode);
                 cfg.CloseExistingFirst = true; // a manual relaunch always refreshes everything
-                Application.Run(new LaunchForm(cfg, false));
+                // (accounts marked "by hand" are not part of it)
+                Application.Run(new LaunchForm(cfg.For(cfg.AutoAccounts(), false), false));
                 return 0;
             }
 
@@ -72,7 +73,8 @@ namespace MultiLauncher
             try
             {
                 var cfg = AppConfig.Load();
-                var engine = new LaunchEngine(cfg, logger, () => false);
+                // (accounts marked "by hand" are not part of the run at Windows login)
+                var engine = new LaunchEngine(cfg.For(cfg.AutoAccounts(), false), logger, () => false);
                 LaunchResult r = engine.Run(true);
                 return r.Failed ? 1 : 0;
             }

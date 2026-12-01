@@ -68,6 +68,11 @@ namespace MultiLauncher
 
         public LoginMethod Method { get; set; }
 
+        /// <summary>Left out of "Launch all", the desktop shortcut and the run at Windows
+        /// login: this account only opens when its own Launch button is pressed. (An account
+        /// someone else lends you, an alt you rarely play.) Off unless ticked.</summary>
+        public bool Manual { get; set; }
+
         public Account()
         {
             Label = string.Empty;
@@ -132,6 +137,27 @@ namespace MultiLauncher
         [XmlArray("Accounts")]
         [XmlArrayItem("Account")]
         public List<Account> Accounts { get; set; }
+
+        /// <summary>The accounts "Launch all" opens: every one not marked
+        /// <see cref="Account.Manual"/>, in list order.</summary>
+        public List<Account> AutoAccounts()
+        {
+            var list = new List<Account>();
+            if (Accounts != null) foreach (var a in Accounts) if (a != null && !a.Manual) list.Add(a);
+            return list;
+        }
+
+        /// <summary>These settings with another set of accounts to open (the same Account
+        /// objects, nothing copied): what a launch of only some accounts runs on. It is
+        /// never saved. <paramref name="aside"/>: one account opened by hand next to
+        /// whatever is running, so open launchers are neither closed nor a reason to skip.</summary>
+        public AppConfig For(List<Account> accounts, bool aside)
+        {
+            var c = (AppConfig)MemberwiseClone();
+            c.Accounts = accounts ?? new List<Account>();
+            if (aside) { c.CloseExistingFirst = false; c.SkipIfRunning = false; }
+            return c;
+        }
 
         /// <summary>Seconds to wait after Windows login before starting (startup runs only).</summary>
         public int InitialDelaySeconds { get; set; }

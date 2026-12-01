@@ -68,6 +68,10 @@ and newer than the one you have.
 4. Under **Options**, tick **Run at Windows login** if you want that.
 5. Click **Launch all** to try it. A "Ready check" window ticks each account off
    as its launcher comes up.
+6. An account you do not want opened every time (one someone lends you, an alt):
+   edit it and tick **Only when I launch it myself**. Launch all, the desktop
+   shortcut and the run at Windows login then leave it out, and the play button
+   on its row opens just that one next to whatever is already open.
 
 Changes are saved as you make them. There is no Save button.
 

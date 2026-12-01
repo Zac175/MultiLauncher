@@ -46,6 +46,51 @@ internal static class Tests
         Check(LaunchEngine.PlanFor(false, false, false) == LaunchEngine.SignInPlan.SkipNoPassword, "typed account without a password is skipped");
     }
 
+    // An account marked "by hand" is left out of Launch all (and the shortcut and the run
+    // at Windows login), keeps its place in the list, and is saved with its mark.
+    static void ManualTests()
+    {
+        Console.WriteLine("== Accounts opened by hand only ==");
+        var cfg = new AppConfig();
+        cfg.CloseExistingFirst = true; cfg.SkipIfRunning = true;
+        var a = new Account { Label = "A", Email = "a@example.com" };
+        var b = new Account { Label = "B", Email = "b@example.com", Manual = true };
+        var c = new Account { Label = "C", Email = "c@example.com" };
+        cfg.Accounts.Add(a); cfg.Accounts.Add(b); cfg.Accounts.Add(c);
+        Check(!a.Manual, "an account is not by hand unless marked");
+        var auto = cfg.AutoAccounts();
+        Check(auto.Count == 2 && auto[0] == a && auto[1] == c, "Launch all gets the others, in list order");
+
+        var all = cfg.For(auto, false);
+        Check(all != cfg && all.Accounts.Count == 2 && cfg.Accounts.Count == 3, "the run's settings have their own list; the saved list is untouched");
+        Check(all.CloseExistingFirst && all.SkipIfRunning, "a Launch all keeps the close and skip settings");
+        Check(all.BattleNetExe == cfg.BattleNetExe && all.StaggerSeconds == cfg.StaggerSeconds, "...and every other setting");
+
+        var one = cfg.For(new List<Account> { b }, true);
+        Check(one.Accounts.Count == 1 && one.Accounts[0] == b, "one account by hand: just that one");
+        Check(!one.CloseExistingFirst && !one.SkipIfRunning, "...next to what is open: nothing is closed, open launchers are no reason to skip");
+        Check(cfg.CloseExistingFirst && cfg.SkipIfRunning, "...and the saved settings are not changed by it");
+
+        string path = Path.Combine(Path.GetTempPath(), "ml-manual-" + Guid.NewGuid().ToString("N") + ".xml");
+        try
+        {
+            cfg.SaveTo(path);
+            string xml = File.ReadAllText(path);
+            Check(xml.Contains("<Manual>true</Manual>"), "the mark is saved");
+            var back = AppConfig.LoadFrom(path);
+            Check(back.Accounts.Count == 3 && !back.Accounts[0].Manual && back.Accounts[1].Manual && !back.Accounts[2].Manual, "...and read back on the right account");
+            // settings from before the mark existed
+            File.WriteAllText(path, xml.Replace("<Manual>true</Manual>", "").Replace("<Manual>false</Manual>", ""));
+            var old = AppConfig.LoadFrom(path);
+            Check(old.Accounts.Count == 3 && old.AutoAccounts().Count == 3, "settings saved before this existed: every account is part of Launch all");
+        }
+        finally { try { File.Delete(path); } catch { } }
+
+        var none = new AppConfig();
+        none.Accounts.Add(new Account { Label = "Only", Email = "o@example.com", Manual = true });
+        Check(none.AutoAccounts().Count == 0, "every account by hand: Launch all has nothing to open");
+    }
+
     static void UpdateTests()
     {
         Console.WriteLine("== Updater: versions ==");
@@ -176,6 +221,7 @@ internal static class Tests
         Crypto.Protector = new FakeProtector();
 
         PlanTests();
+        ManualTests();
         UpdateTests();
         // --net: the two real requests (needs the internet; not part of a normal run)
         if (Array.IndexOf(args, "--net") >= 0)

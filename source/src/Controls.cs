@@ -197,9 +197,11 @@ namespace MultiLauncher
     {
         public int Index;
         public string Label = "", Mail = "", Method = "";
-        public event Action<int> MoveUp, MoveDown, Edit, Remove;
+        /// <summary>Left out of "Launch all": drawn with a "By hand" chip.</summary>
+        public bool Manual;
+        public event Action<int> MoveUp, MoveDown, Edit, Remove, Launch;
 
-        private readonly IconButton _up, _down, _edit, _remove;
+        private readonly IconButton _up, _down, _edit, _remove, _play;
 
         public AccountRow(int index, int count)
         {
@@ -210,11 +212,13 @@ namespace MultiLauncher
             _down = new IconButton(Glyph.Down, "Move down") { Enabled = index < count - 1 };
             _edit = new IconButton(Glyph.Edit, "Edit account");
             _remove = new IconButton(Glyph.Remove, "Remove account");
+            _play = new IconButton(Glyph.Play, "Launch this account now");
+            _play.Click += (s, e) => Raise(Launch);
             _up.Click += (s, e) => Raise(MoveUp);
             _down.Click += (s, e) => Raise(MoveDown);
             _edit.Click += (s, e) => Raise(Edit);
             _remove.Click += (s, e) => Raise(Remove);
-            Controls.AddRange(new Control[] { _up, _down, _edit, _remove });
+            Controls.AddRange(new Control[] { _play, _up, _down, _edit, _remove });
             SetStyle(ControlStyles.StandardDoubleClick, true);
         }
 
@@ -226,11 +230,12 @@ namespace MultiLauncher
         {
             base.OnLayout(levent);
             if (_remove == null) return;   // sized before its buttons exist
-            int b = Theme.S(28), x = Width - Theme.S(8) - b * 4, y = (Height - b) / 2;
-            _up.Location = new Point(x, y);
-            _down.Location = new Point(x + b, y);
-            _edit.Location = new Point(x + b * 2, y);
-            _remove.Location = new Point(x + b * 3, y);
+            int b = Theme.S(28), x = Width - Theme.S(8) - b * 5, y = (Height - b) / 2;
+            _play.Location = new Point(x, y);
+            _up.Location = new Point(x + b, y);
+            _down.Location = new Point(x + b * 2, y);
+            _edit.Location = new Point(x + b * 3, y);
+            _remove.Location = new Point(x + b * 4, y);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -242,12 +247,23 @@ namespace MultiLauncher
             int pad = Theme.S(14);
             Theme.DrawText(g, (Index + 1).ToString(), Theme.Body, new Rectangle(pad, 0, Theme.S(18), Height), Theme.Dim);
 
-            int buttons = Theme.S(8) + Theme.S(28) * 4;
+            int buttons = Theme.S(8) + Theme.S(28) * 5;
             int chipW = Theme.TextWidth(Method, Theme.Small) + Theme.S(16), chipH = Theme.S(22);
             var chip = new Rectangle(Width - buttons - Theme.S(12) - chipW, (Height - chipH) / 2, chipW, chipH);
             Theme.Fill(g, chip, Theme.Ground);
             Theme.Frame(g, chip, Theme.Line);
             Theme.DrawText(g, Method, Theme.Small, chip, Theme.Dim, false, true);
+            if (Manual)
+            {
+                // a second chip left of the first: this one is not part of "Launch all"
+                const string byHand = "By hand";
+                int mw = Theme.TextWidth(byHand, Theme.Small) + Theme.S(16);
+                var mchip = new Rectangle(chip.Left - Theme.S(6) - mw, chip.Top, mw, chipH);
+                Theme.Fill(g, mchip, Theme.Ground);
+                Theme.Frame(g, mchip, Theme.Line);
+                Theme.DrawText(g, byHand, Theme.Small, mchip, Theme.Dim, false, true);
+                chip = Rectangle.Union(chip, mchip);
+            }
 
             int tx = pad + Theme.S(26), tw = chip.Left - Theme.S(12) - tx;
             if (string.IsNullOrEmpty(Label))

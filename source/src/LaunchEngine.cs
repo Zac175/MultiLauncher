@@ -126,7 +126,7 @@ namespace MultiLauncher
                 if (string.IsNullOrEmpty(_cfg.BattleNetExe) || !File.Exists(_cfg.BattleNetExe))
                     throw new Exception("Battle.net.exe not found. Open the settings and set the correct path.");
                 if (_cfg.Accounts == null || _cfg.Accounts.Count < 1)
-                    throw new Exception("No accounts are configured. Add at least one in the settings.");
+                    throw new Exception("No accounts to open. Add one in the settings, or untick \"Only when I launch it myself\" on one.");
                 if (!File.Exists(bnetConfigPath))
                     throw new Exception("Battle.net has never signed in on this PC (no Battle.net.config yet). " +
                                         "Start Battle.net once, sign in with \"Keep me logged in\" checked, then try again.");

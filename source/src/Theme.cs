@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace MultiLauncher
 {
     /// <summary>The small pictures the app draws itself (no image files).</summary>
-    internal enum Glyph { None, Tick, Dash, Bang, Up, Down, Edit, Remove, Busy }
+    internal enum Glyph { None, Tick, Dash, Bang, Up, Down, Edit, Remove, Busy, Play }
 
     /// <summary>
     /// The app's look: flat greys, one-pixel lines, square corners, a gold title, green
@@ -261,6 +261,10 @@ namespace MultiLauncher
                             p.Width = Math.Max(1.2f, 1.5f * u);
                             g.DrawLines(p, Pts(ox, oy, u, 4.5f, 4.5f, 11.5f, 11.5f));
                             g.DrawLines(p, Pts(ox, oy, u, 11.5f, 4.5f, 4.5f, 11.5f));
+                            break;
+                        case Glyph.Play:
+                            p.Width = Math.Max(1.2f, 1.5f * u);
+                            g.DrawPolygon(p, Pts(ox, oy, u, 5.5f, 3.8f, 12, 8, 5.5f, 12.2f));
                             break;
                         case Glyph.Busy:
                             var ring = new RectangleF(ox + 2.5f * u, oy + 2.5f * u, 11 * u, 11 * u);

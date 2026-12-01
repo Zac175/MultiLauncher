@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -425,6 +426,7 @@ namespace MultiLauncher
                     Label = (a.Label ?? "").Trim(),
                     Mail = _cfg.HideEmails ? Redact.Mask(a.Email) : (a.Email ?? ""),
                     Method = a.Method == LoginMethod.SavedSession ? "Saved session" : "Typed sign-in",
+                    Manual = a.Manual,
                     Bounds = new Rectangle(0, i * S(58), w, S(52)),
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                 };
@@ -432,6 +434,7 @@ namespace MultiLauncher
                 row.MoveDown += at => MoveAccount(at, 1);
                 row.Edit += EditAccount;
                 row.Remove += RemoveAccount;
+                row.Launch += LaunchOne;
                 _list.Controls.Add(row);
             }
 
@@ -444,8 +447,10 @@ namespace MultiLauncher
             }
             _list.ResumeLayout(true);
 
-            _launch.Text = n > 0 ? "Launch all " + n : "Launch all";
-            _launch.Enabled = n > 0;
+            // (accounts marked "by hand" are not part of it)
+            int auto = _cfg.AutoAccounts().Count;
+            _launch.Text = auto > 0 ? "Launch all " + auto : "Launch all";
+            _launch.Enabled = auto > 0;
         }
 
         private void AddAccount()
@@ -575,10 +580,32 @@ namespace MultiLauncher
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            using (var lf = new LaunchForm(_cfg, false))
+            var auto = _cfg.AutoAccounts();
+            if (auto.Count == 0)
+            {
+                MessageBox.Show(this, "Every account is set to open by hand only. Use the play button on an account's row, " +
+                    "or untick \"Only when I launch it myself\" on one.", AppPaths.AppName,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var lf = new LaunchForm(_cfg.For(auto, false), false))
             {
                 lf.ShowDialog(this);
                 if (lf.ExitRequested) { Close(); return; }   // successful run -> close the whole app
+            }
+            RefreshStatus();
+        }
+
+        /// <summary>One account, now, next to whatever is already open: no launcher is
+        /// closed for it and the app stays open afterwards.</summary>
+        private void LaunchOne(int index)
+        {
+            if (!Persist()) return;
+            if (index < 0 || index >= _cfg.Accounts.Count) return;
+            var one = new List<Account> { _cfg.Accounts[index] };
+            using (var lf = new LaunchForm(_cfg.For(one, true), false))
+            {
+                lf.ShowDialog(this);
             }
             RefreshStatus();
         }

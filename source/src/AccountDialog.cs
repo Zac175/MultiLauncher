@@ -16,6 +16,7 @@ namespace MultiLauncher
         private TextBox _password;
         private TickBox _showPw;
         private TickBox _forgetPw;
+        private TickBox _manual;
         private NavButton _methodSaved;
         private NavButton _methodTyped;
         private Label _hint;
@@ -93,7 +94,16 @@ namespace MultiLauncher
             _hint = Theme.MakeLabel("", Theme.Small, Theme.Dim);
             _hint.Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(72));
             Controls.Add(_hint);
-            y += 82;
+            y += 78;
+
+            // left out of "Launch all", the shortcut and the run at Windows login
+            _manual = new TickBox("Only when I launch it myself (not part of Launch all)")
+            {
+                Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(24)), BackColor = Theme.Ground,
+                Checked = _account.Manual
+            };
+            Controls.Add(_manual);
+            y += 36;
 
             var cancel = new ActionButton("Cancel") { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(S(WinW - Pad - 96), S(y), S(96), S(30)) };
             var ok = new ActionButton("Save", true) { DialogResult = DialogResult.OK, Bounds = new Rectangle(S(WinW - Pad - 96 - 8 - 96), S(y), S(96), S(30)) };
@@ -170,6 +180,7 @@ namespace MultiLauncher
             _account.Label = _label.Text.Trim();
             if (!keepEmail) _account.Email = email;
             _account.Method = IsTyped ? LoginMethod.TypeEmailPassword : LoginMethod.SavedSession;
+            _account.Manual = _manual.Checked;
 
             // The stored password is only replaced when a new one was typed, or removed when
             // asked. It is never read back, so one that can't be opened here isn't clobbered.

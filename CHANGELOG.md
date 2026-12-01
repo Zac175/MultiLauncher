@@ -1,3 +1,10 @@
+# MultiLauncher 1.2.0: Accounts you open by hand
+2026-11-30
+
+## Added
+- An account can be set to open only when you launch it yourself, so "Launch all" leaves it out.
+- Every account has its own launch button, which opens just that one next to whatever is already open.
+
 # MultiLauncher 1.1.0: Updates itself
 2026-11-30
 
