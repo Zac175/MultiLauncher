@@ -1,3 +1,12 @@
+# MultiLauncher 1.3.0: Your own colours
+2026-12-01
+
+## Added
+- A Look page: dark or light, and every colour of the window is yours to change. One button puts the look's own colours back.
+
+## Fixed
+- "Launch all" can be read while it is greyed out.
+
 # MultiLauncher 1.2.0: Accounts you open by hand
 2026-11-30
 

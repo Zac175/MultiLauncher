@@ -54,7 +54,7 @@ namespace MultiLauncher
             if (mode == "launch")
             {
                 var cfg = AppConfig.Load();
-                Theme.Use(cfg.LightMode);
+                Theme.Use(cfg.LightMode, cfg.Colours);
                 cfg.CloseExistingFirst = true; // a manual relaunch always refreshes everything
                 // (accounts marked "by hand" are not part of it)
                 Application.Run(new LaunchForm(cfg.For(cfg.AutoAccounts(), false), false));

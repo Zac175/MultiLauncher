@@ -125,6 +125,13 @@ namespace MultiLauncher
         }
     }
 
+    /// <summary>One colour the user chose for themselves.</summary>
+    public sealed class ColourPick
+    {
+        [XmlAttribute] public string Key { get; set; }
+        [XmlAttribute] public string Value { get; set; }
+    }
+
     /// <summary>All of the app's settings, serialized to config.xml.</summary>
     [XmlRoot("Config")]
     public sealed class AppConfig
@@ -190,6 +197,20 @@ namespace MultiLauncher
         /// <summary>Light windows instead of dark ones. Dark is the default.</summary>
         public bool LightMode { get; set; }
 
+        /// <summary>The user's own colours, over the dark or the light look: "dark.Ground"
+        /// = "#202020". Empty until one is picked on the Look page.</summary>
+        [XmlArray("Colours")]
+        [XmlArrayItem("Colour")]
+        public List<ColourPick> Colours { get; set; }
+
+        /// <summary>Keep, change or (value null) drop the user's own colour under one name.</summary>
+        public void SetColour(string key, string value)
+        {
+            if (Colours == null) Colours = new List<ColourPick>();
+            Colours.RemoveAll(c => c == null || c.Key == key);
+            if (value != null) Colours.Add(new ColourPick { Key = key, Value = value });
+        }
+
         /// <summary>Ask GitHub for a newer version when the window opens. On unless unticked.</summary>
         public bool CheckUpdates { get; set; }
 
@@ -206,6 +227,7 @@ namespace MultiLauncher
         {
             BattleNetExe = string.Empty;
             Accounts = new List<Account>();
+            Colours = new List<ColourPick>();
             InitialDelaySeconds = 10;
             StaggerSeconds = 5;
             TypeDelaySeconds = 20;
@@ -289,6 +311,7 @@ namespace MultiLauncher
                     cfg = (AppConfig)ser.Deserialize(xr);
                 }
                 if (cfg.Accounts == null) cfg.Accounts = new List<Account>();
+                if (cfg.Colours == null) cfg.Colours = new List<ColourPick>();
                 cfg.Clamp();
                 cfg.Upgrade();
                 return true;

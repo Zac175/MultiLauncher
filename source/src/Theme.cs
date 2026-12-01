@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -11,7 +12,8 @@ namespace MultiLauncher
 
     /// <summary>
     /// The app's look: flat greys, one-pixel lines, square corners, a gold title, green
-    /// for "ready". Two palettes, dark (the default) and light. Every colour, font and
+    /// for "ready". Two palettes, dark (the default) and light, and over either one the
+    /// colours the user picked for themselves. Every colour, font and
     /// size the windows use comes from here, and every size goes through <see cref="S"/>
     /// so the windows are the right size at any Windows display scale.
     /// </summary>
@@ -27,28 +29,78 @@ namespace MultiLauncher
         private static float _scale = 1f;
         private static bool _ready;
 
+        /// <summary>The colours a user can change, in the order the Look page lists them:
+        /// the name the settings file uses, then what the page calls it.</summary>
+        public static readonly string[][] Choices =
+        {
+            new[] { "Ground", "Background" },
+            new[] { "Sunk", "Side list" },
+            new[] { "Raised", "Panels" },
+            new[] { "Field", "Boxes" },
+            new[] { "Btn", "Buttons" },
+            new[] { "Line", "Lines" },
+            new[] { "Text", "Text" },
+            new[] { "Dim", "Quiet text" },
+            new[] { "Title", "Page title" },
+            new[] { "Gold", "Headings" },
+            new[] { "Ready", "Ready and the main button" },
+            new[] { "Rust", "Needs a look" },
+            new[] { "Bad", "Problem" }
+        };
+
+        private static readonly Dictionary<string, Color> _stock = new Dictionary<string, Color>();
+        private static Dictionary<string, Color> _own = new Dictionary<string, Color>();
+
         /// <summary>Pick the palette. Called once at start and again when the user switches.</summary>
         public static void Use(bool light)
         {
+            Use(light, null);
+        }
+
+        /// <summary>Pick the palette, with the user's own colours over it. Each look keeps
+        /// its own: <paramref name="picks"/> holds "dark.Ground" / "light.Ground" style names.</summary>
+        public static void Use(bool light, List<ColourPick> picks)
+        {
             Light = light;
+            _stock.Clear();
+            _own = new Dictionary<string, Color>();
+            string mine = light ? "light." : "dark.";
+            if (picks != null)
+                foreach (var p in picks)
+                {
+                    Color c;
+                    if (p == null || p.Key == null || !p.Key.StartsWith(mine, StringComparison.Ordinal)) continue;
+                    if (TryParse(p.Value, out c)) _own[p.Key.Substring(mine.Length)] = c;
+                }
+
             if (!light)
             {
-                Ground = Hex(0x1c1c1c); Sunk = Hex(0x181818); Raised = Hex(0x262626); Field = Hex(0x292929);
-                Btn = Hex(0x2a2a2a); BtnHover = Hex(0x373737); Line = Hex(0x000000);
-                Text = Hex(0xe6e6e6); Dim = Hex(0x999999);
-                Title = Hex(0xffd100); Gold = Hex(0xd9a640);
-                Ready = Hex(0x80cc80); ReadyInk = Hex(0x1c1c1c); SelWash = Hex(0x263626); SelLine = Hex(0x599e59);
-                Rust = Hex(0xff9933); Bad = Hex(0xff4d4d);
+                Ground = P("Ground", 0x1c1c1c); Sunk = P("Sunk", 0x181818); Raised = P("Raised", 0x262626); Field = P("Field", 0x292929);
+                Btn = P("Btn", 0x2a2a2a); BtnHover = Hex(0x373737); Line = P("Line", 0x000000);
+                Text = P("Text", 0xe6e6e6); Dim = P("Dim", 0x999999);
+                Title = P("Title", 0xffd100); Gold = P("Gold", 0xd9a640);
+                Ready = P("Ready", 0x80cc80); ReadyInk = Hex(0x1c1c1c); SelWash = Hex(0x263626); SelLine = Hex(0x599e59);
+                Rust = P("Rust", 0xff9933); Bad = P("Bad", 0xff4d4d);
             }
             else
             {
-                Ground = Hex(0xf2f2f2); Sunk = Hex(0xe4e4e4); Raised = Hex(0xffffff); Field = Hex(0xffffff);
-                Btn = Hex(0xfafafa); BtnHover = Hex(0xececec); Line = Hex(0xa6a6a6);
-                Text = Hex(0x1c1c1c); Dim = Hex(0x5c5c5c);
-                Title = Hex(0x7a5600); Gold = Hex(0x8a6100);
-                Ready = Hex(0x2e7d32); ReadyInk = Hex(0xffffff); SelWash = Hex(0xdcefdc); SelLine = Hex(0x3c8a3c);
-                Rust = Hex(0xb45309); Bad = Hex(0xc62828);
+                Ground = P("Ground", 0xf2f2f2); Sunk = P("Sunk", 0xe4e4e4); Raised = P("Raised", 0xffffff); Field = P("Field", 0xffffff);
+                Btn = P("Btn", 0xfafafa); BtnHover = Hex(0xececec); Line = P("Line", 0xa6a6a6);
+                Text = P("Text", 0x1c1c1c); Dim = P("Dim", 0x5c5c5c);
+                Title = P("Title", 0x7a5600); Gold = P("Gold", 0x8a6100);
+                Ready = P("Ready", 0x2e7d32); ReadyInk = Hex(0xffffff); SelWash = Hex(0xdcefdc); SelLine = Hex(0x3c8a3c);
+                Rust = P("Rust", 0xb45309); Bad = P("Bad", 0xc62828);
             }
+
+            // The colours nobody picks follow the ones they belong to, but only once those
+            // have been changed: an untouched look is exactly the one above.
+            if (_own.ContainsKey("Btn")) BtnHover = Toward(Btn, Bright(Btn) < 128 ? Color.White : Color.Black, 0.10f);
+            if (_own.ContainsKey("Ready"))
+            {
+                ReadyInk = Bright(Ready) < 140 ? Color.White : Hex(0x1c1c1c);
+                SelLine = Toward(Ready, Ground, 0.30f);
+            }
+            if (_own.ContainsKey("Ready") || _own.ContainsKey("Ground")) SelWash = Toward(Ground, Ready, 0.15f);
 
             if (!_ready)
             {
@@ -69,6 +121,69 @@ namespace MultiLauncher
         private static Color Hex(int rgb)
         {
             return Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        }
+
+        // One colour of the palette: the user's own if they picked one, else the look's.
+        private static Color P(string key, int rgb)
+        {
+            Color stock = Hex(rgb), own;
+            _stock[key] = stock;
+            return _own.TryGetValue(key, out own) ? own : stock;
+        }
+
+        /// <summary>The colour in use for one of <see cref="Choices"/>.</summary>
+        public static Color Get(string key)
+        {
+            Color own;
+            if (_own.TryGetValue(key, out own)) return own;
+            return _stock.TryGetValue(key, out own) ? own : Color.Empty;
+        }
+
+        /// <summary>What that colour is in this look when nobody has changed it.</summary>
+        public static Color Stock(string key)
+        {
+            Color c;
+            return _stock.TryGetValue(key, out c) ? c : Color.Empty;
+        }
+
+        /// <summary>True when the user has their own colour for it in this look.</summary>
+        public static bool IsOwn(string key) { return _own.ContainsKey(key); }
+
+        /// <summary>The name a colour is saved under for the look in use.</summary>
+        public static string PickKey(string key) { return (Light ? "light." : "dark.") + key; }
+
+        public static string ToHex(Color c)
+        {
+            return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2");
+        }
+
+        /// <summary>Reads "#rrggbb" or "rrggbb". Anything else is refused.</summary>
+        public static bool TryParse(string s, out Color c)
+        {
+            c = Color.Empty;
+            if (s == null) return false;
+            s = s.Trim();
+            if (s.StartsWith("#", StringComparison.Ordinal)) s = s.Substring(1);
+            if (s.Length != 6) return false;
+            int v;
+            if (!int.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+            c = Hex(v);
+            return true;
+        }
+
+        /// <summary>How light a colour looks, 0 to 255.</summary>
+        public static int Bright(Color c)
+        {
+            return (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
+        }
+
+        /// <summary>A colour moved part of the way to another (0 = itself, 1 = the other).</summary>
+        public static Color Toward(Color a, Color b, float t)
+        {
+            return Color.FromArgb(
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
         }
 
         /// <summary>A size in pixels at 100% display scale -> pixels on this display.</summary>

@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace MultiLauncher
 {
     /// <summary>The settings window - the main UI. A list of sections on the left
-    /// (Accounts, Timing, Options, Log) with the setup check under it, and the chosen
+    /// (Accounts, Timing, Options, Look, Log) with the setup check under it, and the chosen
     /// section on the right. Every change is saved as it is made.</summary>
     internal sealed class MainForm : Form
     {
@@ -17,7 +17,8 @@ namespace MultiLauncher
         private bool _loading;      // true while the controls are being filled: nothing is saved
         private int _page;          // which section is showing
 
-        private static readonly string[] PageNames = { "Accounts", "Timing", "Options", "Log" };
+        private static readonly string[] PageNames = { "Accounts", "Timing", "Options", "Look", "Log" };
+        private const int LogPage = 4;
         private NavButton[] _nav;
         private Panel[] _pages;
         private StatusLine _statBnet, _statMulti, _statStartup;
@@ -35,6 +36,7 @@ namespace MultiLauncher
         private Label _updateNote;
         private bool _checkingUpdates;
         private NavButton _dark, _light;
+        private ActionButton _stockColours;
 
         private TextBox _logBox;
 
@@ -52,7 +54,7 @@ namespace MultiLauncher
                 string found = BattleNet.FindBattleNetExe();
                 if (found != null) _cfg.BattleNetExe = found;
             }
-            Theme.Use(_cfg.LightMode);
+            Theme.Use(_cfg.LightMode, _cfg.Colours);
 
             Text = AppPaths.AppName;
             StartPosition = FormStartPosition.CenterScreen;
@@ -79,7 +81,7 @@ namespace MultiLauncher
             Theme.ApplyWindow(this);
 
             var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Ground };
-            _pages = new[] { BuildAccountsPage(), BuildTimingPage(), BuildOptionsPage(), BuildLogPage() };
+            _pages = new[] { BuildAccountsPage(), BuildTimingPage(), BuildOptionsPage(), BuildLookPage(), BuildLogPage() };
             foreach (var p in _pages) { p.Dock = DockStyle.Fill; p.Visible = false; content.Controls.Add(p); }
 
             Controls.Add(content);          // added first, so the side list docks first
@@ -274,28 +276,88 @@ namespace MultiLauncher
             _runAtStartup = Tick(p, 238, "Run at Windows login");
             _bgInput = Tick(p, 266, "Fast mode: sign in without bringing windows to the front, all at once");
 
-            Caption(p, 312, "Look");
-            _dark = new NavButton("Dark") { Bounds = new Rectangle(S(Pad), S(334), S(96), S(30)), Under = Theme.Btn, Framed = true };
-            _light = new NavButton("Light") { Bounds = new Rectangle(S(Pad + 96 + 6), S(334), S(96), S(30)), Under = Theme.Btn, Framed = true };
+            Caption(p, 312, "Battle.net");
+            Btn(p, "Open Battle.net", Pad, 334, 132, 30, topLeft, (s, e) => OpenBattleNet());
+            Btn(p, "Multiple windows help", Pad + 132 + 8, 334, 168, 30, topLeft, (s, e) => ShowMultiHelp());
+            Btn(p, "Undo B.net changes", Pad + 132 + 8 + 168 + 8, 334, 156, 30, topLeft, (s, e) => RestoreBattleNetConfig());
+
+            Caption(p, 386, "This app");
+            Btn(p, "Clean up old versions", Pad, 408, 176, 30, topLeft, (s, e) => OfferCleanup(true));
+            _updateBtn = Btn(p, "Check for updates", Pad + 176 + 8, 408, 152, 30, topLeft, (s, e) => CheckForUpdates(true));
+            _updateNote = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
+            _updateNote.Bounds = new Rectangle(S(Pad + 176 + 8 + 152 + 14), S(412), S(PageW - Pad * 2 - 176 - 8 - 152 - 14), S(22));
+            _updateNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Controls.Add(_updateNote);
+            _checkUpdates = Tick(p, 446, "Check for a new version when this window opens");
+            return p;
+        }
+
+        /// <summary>Dark or light, and every colour of the window for the user to change.</summary>
+        private Panel BuildLookPage()
+        {
+            const AnchorStyles topLeft = AnchorStyles.Top | AnchorStyles.Left;
+            var p = NewPage("Look", "Dark or light, and any colour you want different.");
+
+            Caption(p, 94, "Windows");
+            _dark = new NavButton("Dark") { Bounds = new Rectangle(S(Pad), S(116), S(96), S(30)), Under = Theme.Btn, Framed = true };
+            _light = new NavButton("Light") { Bounds = new Rectangle(S(Pad + 96 + 6), S(116), S(96), S(30)), Under = Theme.Btn, Framed = true };
             _dark.Click += (s, e) => SetLook(false);
             _light.Click += (s, e) => SetLook(true);
             p.Controls.Add(_dark);
             p.Controls.Add(_light);
 
-            Caption(p, 386, "Battle.net");
-            Btn(p, "Open Battle.net", Pad, 408, 132, 30, topLeft, (s, e) => OpenBattleNet());
-            Btn(p, "Multiple windows help", Pad + 132 + 8, 408, 168, 30, topLeft, (s, e) => ShowMultiHelp());
-            Btn(p, "Undo B.net changes", Pad + 132 + 8 + 168 + 8, 408, 156, 30, topLeft, (s, e) => RestoreBattleNetConfig());
+            Caption(p, 168, "Colours");
+            int rows = (Theme.Choices.Length + 1) / 2, colW = (PageW - Pad * 2) / 2;
+            bool any = false;
+            for (int i = 0; i < Theme.Choices.Length; i++)
+            {
+                string key = Theme.Choices[i][0], name = Theme.Choices[i][1];
+                int x = Pad + (i / rows) * colW, y = 192 + (i % rows) * 32;
+                var sw = new Swatch(name) { Bounds = new Rectangle(S(x), S(y), S(40), S(22)), Colour = Theme.Get(key) };
+                sw.Click += (s, e) => PickColour(key, name);
+                p.Controls.Add(sw);
+                bool own = Theme.IsOwn(key);
+                any |= own;
+                var l = Theme.MakeLabel(name, Theme.Body, own ? Theme.Text : Theme.Dim);
+                l.Bounds = new Rectangle(S(x + 50), S(y), S(colW - 60), S(22));
+                l.TextAlign = ContentAlignment.MiddleLeft;
+                p.Controls.Add(l);
+            }
 
-            Caption(p, 460, "This app");
-            Btn(p, "Clean up old versions", Pad, 482, 176, 30, topLeft, (s, e) => OfferCleanup(true));
-            _updateBtn = Btn(p, "Check for updates", Pad + 176 + 8, 482, 152, 30, topLeft, (s, e) => CheckForUpdates(true));
-            _updateNote = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
-            _updateNote.Bounds = new Rectangle(S(Pad + 176 + 8 + 152 + 14), S(486), S(PageW - Pad * 2 - 176 - 8 - 152 - 14), S(22));
-            _updateNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(_updateNote);
-            _checkUpdates = Tick(p, 520, "Check for a new version when this window opens");
+            int by = 192 + rows * 32 + 12;
+            _stockColours = Btn(p, "Back to the look's own colours", Pad, by, 232, 30, topLeft, (s, e) => StockColours());
+            _stockColours.Enabled = any;
+            var note = Theme.MakeLabel("Dark and Light each keep their own.", Theme.Small, Theme.Dim);
+            note.Bounds = new Rectangle(S(Pad + 232 + 14), S(by + 4), S(PageW - Pad * 2 - 232 - 14), S(22));
+            p.Controls.Add(note);
             return p;
+        }
+
+        private void PickColour(string key, string name)
+        {
+            using (var dlg = new ColourDialog(name, Theme.Get(key), Theme.Stock(key)))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (!Persist()) return;
+                bool stock = dlg.Picked.ToArgb() == Theme.Stock(key).ToArgb();   // (the Default button shows that colour)
+                _cfg.SetColour(Theme.PickKey(key), stock ? null : Theme.ToHex(dlg.Picked));
+            }
+            Recolour();
+        }
+
+        private void StockColours()
+        {
+            if (!Persist()) return;
+            foreach (var c in Theme.Choices) _cfg.SetColour(Theme.PickKey(c[0]), null);
+            Recolour();
+        }
+
+        // Save, take the colours into use and draw the whole window again in them.
+        private void Recolour()
+        {
+            try { _cfg.Save(); } catch { }
+            Theme.Use(_cfg.LightMode, _cfg.Colours);
+            BuildUi();
         }
 
         private Panel BuildLogPage()
@@ -325,7 +387,7 @@ namespace MultiLauncher
                 _pages[i].Visible = i == page;
                 _nav[i].Selected = i == page;
             }
-            if (page == 3) LoadLog();
+            if (page == LogPage) LoadLog();
         }
 
         private void LoadLog()
@@ -343,9 +405,7 @@ namespace MultiLauncher
             if (_cfg.LightMode == light) return;
             if (!Persist()) return;
             _cfg.LightMode = light;
-            try { _cfg.Save(); } catch { }
-            Theme.Use(light);
-            BuildUi();
+            Recolour();
         }
 
         // ---- data <-> controls ----------------------------------------------

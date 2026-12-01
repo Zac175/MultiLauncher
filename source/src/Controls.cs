@@ -82,9 +82,12 @@ namespace MultiLauncher
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color bg = Primary ? Theme.Ready : (Hover && Enabled ? Theme.BtnHover : Theme.Btn);
+            // (a main button that cannot be pressed right now is a plain quiet one: grey
+            // writing on the green fill could not be read)
+            bool filled = Primary && Enabled;
+            Color bg = filled ? Theme.Ready : (Hover && Enabled ? Theme.BtnHover : Theme.Btn);
             Theme.Fill(e.Graphics, Bounds0, bg);
-            Theme.Frame(e.Graphics, Bounds0, Cue || (_default && !Primary && ShowFocusCues) || (Hover && Primary) ? Theme.Gold : Theme.Line);
+            Theme.Frame(e.Graphics, Bounds0, Cue || (_default && !Primary && ShowFocusCues) || (Hover && filled) ? Theme.Gold : Theme.Line);
             Color ink = !Enabled ? Theme.Dim : Primary ? Theme.ReadyInk : Theme.Text;
             Theme.DrawText(e.Graphics, Text, Primary ? Theme.Bold : Theme.Body, Bounds0, ink, false, true);
         }

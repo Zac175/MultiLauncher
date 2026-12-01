@@ -197,13 +197,19 @@ Each row has buttons to move it up or down, edit it, or remove it.
 - *Run at Windows login*: adds a per-user startup entry. No admin rights needed.
 - *Fast mode*: typed sign-ins are entered without bringing each window to the
   front, so all accounts sign in together.
-- *Look*: dark (the default) or light.
 - **Undo B.net changes** puts Battle.net's own settings file back to an earlier
   copy.
 - **Clean up old versions** removes leftovers from older versions (see below).
 - **Check for updates** looks for a new version now. The version you are running
   is shown next to it.
 - *Check for a new version when this window opens*: on by default.
+
+**Look**
+
+- *Windows*: dark (the default) or light.
+- *Colours*: every colour of the window is yours to change. Click one, drag in
+  the square and the strip (or type its code) and press **Use**. Dark and light
+  each keep their own. **Back to the look's own colours** undoes them all.
 
 **Log**: what the last run did, and a button to open the data folder.
 

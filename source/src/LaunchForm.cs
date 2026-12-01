@@ -37,7 +37,7 @@ namespace MultiLauncher
         {
             _cfg = cfg;
             _respectInitialDelay = respectInitialDelay;
-            if (Theme.Body == null) Theme.Use(cfg.LightMode);
+            if (Theme.Body == null) Theme.Use(cfg.LightMode, cfg.Colours);
 
             int n = cfg.Accounts.Count;
             int shown = Math.Max(1, Math.Min(n, 8));

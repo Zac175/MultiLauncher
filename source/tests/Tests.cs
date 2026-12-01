@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -44,6 +45,89 @@ internal static class Tests
         Check(LaunchEngine.PlanFor(true, false, false) == LaunchEngine.SignInPlan.SkipNotRemembered, "not remembered, no password: skipped");
         Check(LaunchEngine.PlanFor(false, false, true) == LaunchEngine.SignInPlan.Typed, "typed account with a password is typed");
         Check(LaunchEngine.PlanFor(false, false, false) == LaunchEngine.SignInPlan.SkipNoPassword, "typed account without a password is skipped");
+    }
+
+    // The user's own colours: saved per look, laid over the look's own, dropped again
+    // when put back, and an untouched look is exactly what it always was.
+    static void ColourTests()
+    {
+        Console.WriteLine("== Your own colours ==");
+        var none = new System.Collections.Generic.List<ColourPick>();
+        Theme.Use(false, none);
+        Eq(Theme.ToHex(Theme.Ground), "#1c1c1c", "dark, nothing picked: the background as ever");
+        Eq(Theme.ToHex(Theme.Ready), "#80cc80", "dark, nothing picked: the green as ever");
+        Eq(Theme.ToHex(Theme.SelWash), "#263626", "dark, nothing picked: the chosen-row wash as ever");
+        Eq(Theme.ToHex(Theme.BtnHover), "#373737", "dark, nothing picked: the button under the pointer as ever");
+        Check(!Theme.IsOwn("Ready"), "nothing counts as picked");
+        Theme.Use(true, none);
+        Eq(Theme.ToHex(Theme.Ground), "#f2f2f2", "light, nothing picked: the background as ever");
+        Eq(Theme.ToHex(Theme.SelLine), "#3c8a3c", "light, nothing picked: the chosen-row line as ever");
+
+        var cfg = new AppConfig();
+        Check(cfg.Colours != null && cfg.Colours.Count == 0, "new settings have no picked colours");
+        cfg.SetColour("dark.Ready", "#3366ff");
+        cfg.SetColour("dark.Ground", "#101418");
+        cfg.SetColour("light.Title", "#aa0000");
+        cfg.SetColour("dark.Ready", "#2255ee");
+        Check(cfg.Colours.Count == 3, "picking the same colour again replaces it");
+
+        Theme.Use(false, cfg.Colours);
+        Eq(Theme.ToHex(Theme.Ready), "#2255ee", "dark: the picked green replacement is in use");
+        Eq(Theme.ToHex(Theme.Ground), "#101418", "dark: the picked background is in use");
+        Eq(Theme.ToHex(Theme.Title), "#ffd100", "dark: a colour picked for light is not used");
+        Check(Theme.IsOwn("Ready") && !Theme.IsOwn("Title"), "dark: knows which ones are picked");
+        Eq(Theme.ToHex(Theme.Stock("Ready")), "#80cc80", "the look's own colour is still known");
+        Eq(Theme.ToHex(Theme.ReadyInk), "#ffffff", "writing on a dark main button turns white");
+        Check(Theme.SelWash != Color.FromArgb(0x26, 0x36, 0x26), "the chosen-row wash follows the picked colour");
+        Eq(Theme.PickKey("Ready"), "dark.Ready", "saved under the look's name");
+        Theme.Use(true, cfg.Colours);
+        Eq(Theme.ToHex(Theme.Title), "#aa0000", "light: its own picked colour is in use");
+        Eq(Theme.ToHex(Theme.Ready), "#2e7d32", "light: a colour picked for dark is not used");
+        Eq(Theme.PickKey("Ready"), "light.Ready", "light saves under its own name");
+
+        string dir = Path.Combine(Path.GetTempPath(), "ml-colours-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "config.xml");
+            cfg.SaveTo(path);
+            var back = AppConfig.LoadFrom(path);
+            Check(back.Colours.Count == 3, "picked colours come back from the file");
+            Theme.Use(false, back.Colours);
+            Eq(Theme.ToHex(Theme.Ready), "#2255ee", "...with their values");
+            back.SetColour("dark.Ready", null);
+            back.SetColour("dark.Ground", null);
+            Check(back.Colours.Count == 1, "putting a colour back drops it");
+            Theme.Use(false, back.Colours);
+            Eq(Theme.ToHex(Theme.Ready), "#80cc80", "...and the look's own is in use again");
+            Eq(Theme.ToHex(Theme.SelWash), "#263626", "...the wash too");
+
+            File.WriteAllText(path, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Config>\n  <StaggerSeconds>7</StaggerSeconds>\n</Config>\n");
+            var older = AppConfig.LoadFrom(path);
+            Check(older.Colours != null && older.Colours.Count == 0 && older.StaggerSeconds == 7, "a settings file from before colours loads with none picked");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+
+        var junk = new System.Collections.Generic.List<ColourPick>
+        {
+            new ColourPick { Key = "dark.Ready", Value = "green" },
+            new ColourPick { Key = "dark.Nothing", Value = "#123456" },
+            new ColourPick { Key = null, Value = "#123456" },
+            null
+        };
+        Theme.Use(false, junk);
+        Eq(Theme.ToHex(Theme.Ready), "#80cc80", "a value that is not a colour is ignored");
+        Color c;
+        Check(Theme.TryParse("#A0b1C2", out c) && c == Color.FromArgb(0xa0, 0xb1, 0xc2), "a colour code reads with or without capitals");
+        Check(Theme.TryParse("a0b1c2", out c), "...and without the #");
+        Check(!Theme.TryParse("#abc", out c) && !Theme.TryParse("", out c) && !Theme.TryParse(null, out c) && !Theme.TryParse("#gggggg", out c), "short, empty or wrong codes are refused");
+        float h, s, v;
+        ColourField.ToHsv(Color.FromArgb(0x80, 0xcc, 0x80), out h, out s, out v);
+        Check(ColourField.FromHsv(h, s, v) == Color.FromArgb(0x80, 0xcc, 0x80), "the picker gives back the colour it was shown");
+        ColourField.ToHsv(Color.FromArgb(0, 0, 0), out h, out s, out v);
+        Check(ColourField.FromHsv(h, s, v) == Color.FromArgb(0, 0, 0), "...black too");
+        Check(ColourField.FromHsv(0f, 1f, 1f) == Color.FromArgb(255, 0, 0) && ColourField.FromHsv(240f, 1f, 1f) == Color.FromArgb(0, 0, 255), "the strip's colours are the right ones");
+        Theme.Use(false, null);
     }
 
     // An account marked "by hand" is left out of Launch all (and the shortcut and the run
@@ -222,6 +306,7 @@ internal static class Tests
 
         PlanTests();
         ManualTests();
+        ColourTests();
         UpdateTests();
         // --net: the two real requests (needs the internet; not part of a normal run)
         if (Array.IndexOf(args, "--net") >= 0)
