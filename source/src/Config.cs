@@ -11,8 +11,8 @@ namespace MultiLauncher
     {
         /// <summary>Password-free: reorder Blizzard's remembered-accounts list so this
         /// account is first, then a fresh Battle.net instance auto-signs in with its own
-        /// "Keep me logged in" token. Nothing is typed. (Recommended, and the reliable way
-        /// to do several different accounts.)</summary>
+        /// "Keep me logged in" token. Nothing is typed. Only possible while Battle.net keeps
+        /// that list: an account it doesn't remember is typed in when its password is saved.</summary>
         SavedSession = 0,
 
         /// <summary>Older name for a typed login; handled the same as
@@ -164,6 +164,9 @@ namespace MultiLauncher
         /// <summary>Light windows instead of dark ones. Dark is the default.</summary>
         public bool LightMode { get; set; }
 
+        /// <summary>Ask GitHub for a newer version when the window opens. On unless unticked.</summary>
+        public bool CheckUpdates { get; set; }
+
         /// <summary>Fingerprint of the leftovers from older versions the user chose to keep,
         /// so the clean-up question is not asked again until something new turns up.</summary>
         public string CleanupSkipped { get; set; }
@@ -184,6 +187,7 @@ namespace MultiLauncher
             SkipIfRunning = true;
             RestoreOrderWhenDone = true;
             RunAtStartup = false;
+            CheckUpdates = true;
         }
 
         // ---- persistence ------------------------------------------------------

@@ -29,7 +29,10 @@ namespace MultiLauncher
         private Stepper _initialDelay, _stagger, _typeDelay;
 
         private TextBox _exePath;
-        private TickBox _closeExisting, _skipIfRunning, _restoreOrder, _runAtStartup, _bgInput;
+        private TickBox _closeExisting, _skipIfRunning, _restoreOrder, _runAtStartup, _bgInput, _checkUpdates;
+        private Control _updateBtn;
+        private Label _updateNote;
+        private bool _checkingUpdates;
         private NavButton _dark, _light;
 
         private TextBox _logBox;
@@ -61,6 +64,7 @@ namespace MultiLauncher
 
             FormClosing += (s, e) => Persist();
             Shown += (s, e) => OfferCleanup(false);
+            Shown += (s, e) => { if (_cfg.CheckUpdates) CheckForUpdates(false); };
         }
 
         // ---- building the window -----------------------------------------------
@@ -284,9 +288,12 @@ namespace MultiLauncher
 
             Caption(p, 460, "This app");
             Btn(p, "Clean up old versions", Pad, 482, 176, 30, topLeft, (s, e) => OfferCleanup(true));
-            var ver = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
-            ver.Bounds = new Rectangle(S(Pad + 176 + 14), S(486), S(200), S(22));
-            p.Controls.Add(ver);
+            _updateBtn = Btn(p, "Check for updates", Pad + 176 + 8, 482, 152, 30, topLeft, (s, e) => CheckForUpdates(true));
+            _updateNote = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
+            _updateNote.Bounds = new Rectangle(S(Pad + 176 + 8 + 152 + 14), S(486), S(PageW - Pad * 2 - 176 - 8 - 152 - 14), S(22));
+            _updateNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Controls.Add(_updateNote);
+            _checkUpdates = Tick(p, 520, "Check for a new version when this window opens");
             return p;
         }
 
@@ -357,6 +364,7 @@ namespace MultiLauncher
                 // An entry left by the old version counts: saving moves it over to this exe.
                 _runAtStartup.Checked = Startup.IsEnabled() || Startup.LegacyEnabled();
                 _bgInput.Checked = _cfg.BackgroundInput;
+                _checkUpdates.Checked = _cfg.CheckUpdates;
                 _hideEmails.Checked = _cfg.HideEmails;
                 _dark.Selected = !_cfg.LightMode;
                 _light.Selected = _cfg.LightMode;
@@ -375,6 +383,7 @@ namespace MultiLauncher
             _cfg.RestoreOrderWhenDone = _restoreOrder.Checked;
             _cfg.RunAtStartup = _runAtStartup.Checked;
             _cfg.BackgroundInput = _bgInput.Checked;
+            _cfg.CheckUpdates = _checkUpdates.Checked;
             _cfg.HideEmails = _hideEmails.Checked;
         }
 
@@ -441,7 +450,9 @@ namespace MultiLauncher
 
         private void AddAccount()
         {
-            var a = new Account();
+            // A new account starts on the typed sign-in: it works whatever Battle.net remembers.
+            // (Account's own default stays SavedSession so settings files load as they always did.)
+            var a = new Account { Method = LoginMethod.TypeEmailPassword };
             using (var dlg = new AccountDialog(a, true, false))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
@@ -664,6 +675,75 @@ namespace MultiLauncher
                 MessageBox.Show(this, "Couldn't put it back:\n" + ex.Message, AppPaths.AppName,
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        // ---- updates ------------------------------------------------------------
+
+        /// <summary>Asks GitHub for a newer version, off the window's thread. Asked when
+        /// the window opens (unless unticked under Options) it says nothing unless there
+        /// is one; from the button it always answers.</summary>
+        private void CheckForUpdates(bool asked)
+        {
+            if (_checkingUpdates) return;
+            _checkingUpdates = true;
+            _updateBtn.Enabled = false;
+            if (asked) _updateNote.Text = "Checking...";
+            var worker = new System.ComponentModel.BackgroundWorker();
+            worker.DoWork += (s, e) => { e.Result = Updater.Check(); };
+            worker.RunWorkerCompleted += (s, e) =>
+            {
+                _checkingUpdates = false;
+                if (IsDisposed) return;
+                _updateBtn.Enabled = true;
+                var info = e.Result as Updater.Info;
+                if (info == null || info.Error.Length > 0)
+                {
+                    _updateNote.Text = asked ? "Couldn't check: " + (info != null ? info.Error : "no answer")
+                                             : "Version " + AppPaths.Version;
+                    return;
+                }
+                if (!info.Newer)
+                {
+                    _updateNote.Text = "Version " + AppPaths.Version + (asked ? " is the newest" : "");
+                    return;
+                }
+                _updateNote.Text = "Version " + Updater.Show(info.Latest) + " is out (this is " + AppPaths.Version + ")";
+                OfferUpdate(info);
+            };
+            worker.RunWorkerAsync();
+        }
+
+        private void OfferUpdate(Updater.Info info)
+        {
+            var r = MessageBox.Show(this,
+                "Version " + Updater.Show(info.Latest) + " is out (you have " + AppPaths.Version + ").\n\n" +
+                "Download it and restart into it now?\nYour accounts and settings are kept.",
+                AppPaths.AppName + " update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r != DialogResult.Yes) return;
+
+            _updateBtn.Enabled = false;
+            _updateNote.Text = "Downloading version " + Updater.Show(info.Latest) + "...";
+            var worker = new System.ComponentModel.BackgroundWorker();
+            string spare = null;
+            worker.DoWork += (s, e) => { e.Result = Updater.Download(info.Latest, out spare); };
+            worker.RunWorkerCompleted += (s, e) =>
+            {
+                if (IsDisposed) return;
+                _updateBtn.Enabled = true;
+                string err = e.Result as string;
+                if (!string.IsNullOrEmpty(err) || spare == null)
+                {
+                    _updateNote.Text = "Download failed: " + (err ?? "no file");
+                    return;
+                }
+                if (!Updater.StartTakeOver(spare))
+                {
+                    _updateNote.Text = "Couldn't start the new version. It is beside this one as " + Updater.SpareName + ".";
+                    return;
+                }
+                Close();
+            };
+            worker.RunWorkerAsync();
         }
 
         /// <summary>Older versions leave things behind: the program this app used to be,

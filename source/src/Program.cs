@@ -8,12 +8,19 @@ namespace MultiLauncher
         [STAThread]
         private static int Main(string[] args)
         {
-            string mode = null, tidy = null;
+            string mode = null, tidy = null, replace = null;
+            int waitFor = 0;
             for (int n = 0; n < args.Length; n++)
             {
+                string name = (args[n] ?? "").Trim();
+                if (n + 1 >= args.Length) break;
                 // "--tidy <file>": this copy has just taken over from <file> (see Cleanup).
-                if (string.Equals((args[n] ?? "").Trim(), "--tidy", StringComparison.OrdinalIgnoreCase) && n + 1 < args.Length) tidy = args[n + 1];
+                if (string.Equals(name, "--tidy", StringComparison.OrdinalIgnoreCase)) tidy = args[n + 1];
+                // "--replace <exe> --wait-for <process>": this copy is a downloaded update (see Updater).
+                else if (string.Equals(name, "--replace", StringComparison.OrdinalIgnoreCase)) replace = args[n + 1];
+                else if (string.Equals(name, "--wait-for", StringComparison.OrdinalIgnoreCase)) int.TryParse(args[n + 1], out waitFor);
             }
+            if (replace != null) return Updater.TakeOver(replace, waitFor, AppPaths.ExePath);
             foreach (var a in args)
             {
                 string s = (a ?? "").Trim().ToLowerInvariant();

@@ -30,6 +30,84 @@ internal static class Tests
         Check(a == b, name + (a == b ? "" : string.Format("  (got=<{0}> want=<{1}>)", a, b)));
     }
 
+    // The update check (Updater): which version a changelog names, when one is newer,
+    // which downloaded files are refused, and the hand-over to a downloaded copy.
+    // run.sh puts Newer.exe in ML_FIXTURES: a program that says it is this app, 9.9.0.
+    // Which way an account is signed in: a saved session only when Battle.net remembers
+    // the account; otherwise typed when a password is saved, else skipped.
+    static void PlanTests()
+    {
+        Console.WriteLine("== Sign-in plan ==");
+        Check(LaunchEngine.PlanFor(true, true, false) == LaunchEngine.SignInPlan.Saved, "remembered account uses its saved session");
+        Check(LaunchEngine.PlanFor(true, true, true) == LaunchEngine.SignInPlan.Saved, "remembered account uses its saved session even with a password saved");
+        Check(LaunchEngine.PlanFor(true, false, true) == LaunchEngine.SignInPlan.TypedInstead, "not remembered, password saved: typed instead");
+        Check(LaunchEngine.PlanFor(true, false, false) == LaunchEngine.SignInPlan.SkipNotRemembered, "not remembered, no password: skipped");
+        Check(LaunchEngine.PlanFor(false, false, true) == LaunchEngine.SignInPlan.Typed, "typed account with a password is typed");
+        Check(LaunchEngine.PlanFor(false, false, false) == LaunchEngine.SignInPlan.SkipNoPassword, "typed account without a password is skipped");
+    }
+
+    static void UpdateTests()
+    {
+        Console.WriteLine("== Updater: versions ==");
+        Eq(Updater.Show(Updater.Parse("1.2")), "1.2.0", "1.2 is a version");
+        Eq(Updater.Show(Updater.Parse("v1.2.3")), "1.2.3", "a leading v is allowed");
+        Eq(Updater.Show(Updater.Parse("1.2.3.4")), "1.2.3.4", "four parts");
+        Check(Updater.Parse("1") == null && Updater.Parse("") == null && Updater.Parse(null) == null
+            && Updater.Parse("1.2beta") == null && Updater.Parse("<html>") == null, "anything else is not a version");
+        Eq(Updater.Show(Updater.Current), AppPaths.Version, "this build knows its own version");
+
+        Console.WriteLine("== Updater: the changelog's first heading ==");
+        Eq(Updater.Show(Updater.LatestIn("# MultiLauncher 1.4.0: Update check\n2026-12-01\n\n## Added\n- x\n\n# MultiLauncher 1.0.0: First release\n")), "1.4.0", "the top heading names the newest");
+        Eq(Updater.Show(Updater.LatestIn("\r\n\r\n# MultiLauncher 2.0: Big\r\n")), "2.0.0", "blank lines and Windows line ends before it");
+        Check(Updater.LatestIn("# Something else 9.9.9\n# MultiLauncher 1.4.0\n") == null, "a first heading that is not this app's: no version (a later one is not trusted)");
+        Check(Updater.LatestIn("<!DOCTYPE html><html>404</html>") == null, "an error page: no version");
+        Check(Updater.LatestIn("") == null && Updater.LatestIn(null) == null, "nothing: no version");
+        Check(Updater.LatestIn("# MultiLauncherPro 3.0.0\n") == null, "another program whose name starts the same: no version");
+
+        Console.WriteLine("== Updater: newer or not ==");
+        var same = new Updater.Info { Latest = Updater.Current };
+        var older = new Updater.Info { Latest = new Version(0, 9, 0, 0) };
+        var newer = new Updater.Info { Latest = new Version(Updater.Current.Major, Updater.Current.Minor + 1, 0, 0) };
+        var failed = new Updater.Info { Latest = new Version(99, 0, 0, 0), Error = "no network" };
+        Check(!same.Newer, "the same version is not an update");
+        Check(!older.Newer, "an older one is not");
+        Check(newer.Newer, "a newer one is");
+        Check(!failed.Newer, "a failed check never is");
+        Check(!new Updater.Info().Newer, "no answer never is");
+        Check(Updater.ChangelogUrl.StartsWith("https://raw.githubusercontent.com/Zac175/MultiLauncher/") && Updater.ExeUrl.StartsWith("https://raw.githubusercontent.com/Zac175/MultiLauncher/"), "both addresses are https and this app's own page");
+
+        string fix = Environment.GetEnvironmentVariable("ML_FIXTURES");
+        string newerExe = fix == null ? null : Path.Combine(fix, "Newer.exe");
+        if (newerExe == null || !File.Exists(newerExe)) { Console.WriteLine("  (no fixtures: the file checks are skipped)"); return; }
+
+        Console.WriteLine("== Updater: what a downloaded file must be ==");
+        string dir = Path.Combine(fix, "upd");
+        Directory.CreateDirectory(dir);
+        Eq(Updater.WhyNot(newerExe, new Version(9, 9, 0, 0)), "", "this app, newer, the version announced: accepted");
+        Check(Updater.WhyNot(newerExe, new Version(9, 9, 1, 0)).Contains("older than"), "older than what was announced: refused");
+        Check(Updater.WhyNot(Path.Combine(fix, "MultiLauncher.exe"), null).Contains("not newer"), "this very version again: refused");
+        Check(Updater.WhyNot(Path.Combine(fix, "Battalion.exe"), null).Length > 0, "another program: refused");
+        string tiny = Path.Combine(dir, "tiny.exe");
+        File.WriteAllText(tiny, "<html>Not Found</html>");
+        Check(Updater.WhyNot(tiny, null).Contains("too small"), "an error page saved as the exe: refused");
+        Check(Updater.WhyNot(Path.Combine(dir, "missing.exe"), null).Length > 0, "no file: refused");
+
+        Console.WriteLine("== Updater: the hand-over ==");
+        string other = Path.Combine(dir, "Other.exe");
+        File.Copy(Path.Combine(fix, "Battalion.exe"), other, true);
+        byte[] before = File.ReadAllBytes(other);
+        Eq(Updater.TakeOver(other, 0, newerExe).ToString(), "2", "it never takes the place of another program");
+        Check(File.ReadAllBytes(other).Length == before.Length, "...which is left as it was");
+        string target = Path.Combine(dir, "MultiLauncher.exe");
+        File.Copy(Path.Combine(fix, "MultiLauncher.exe"), target, true);
+        Updater.TakeOver(target, 0, newerExe);
+        Check(File.ReadAllBytes(target).Length == File.ReadAllBytes(newerExe).Length, "over this app's own exe: the new copy is in its place");
+        Eq(Updater.WhyNot(target, null), "", "...and it is the newer version");
+        string fresh = Path.Combine(dir, "Fresh.exe");
+        Updater.TakeOver(fresh, 999999, newerExe);
+        Check(File.Exists(fresh), "a process that is already gone does not hold it up");
+    }
+
     // A realistic-looking Battle.net.config (indented JSON, extra keys, a decoy key).
     const string Sample =
 "{\n" +
@@ -96,6 +174,22 @@ internal static class Tests
     static void Main(string[] args)
     {
         Crypto.Protector = new FakeProtector();
+
+        PlanTests();
+        UpdateTests();
+        // --net: the two real requests (needs the internet; not part of a normal run)
+        if (Array.IndexOf(args, "--net") >= 0)
+        {
+            Console.WriteLine("== Updater: against the real page ==");
+            var live = Updater.Check();
+            Check(live.Error.Length == 0 && live.Latest != null, "the page answers with a version: " + (live.Latest != null ? Updater.Show(live.Latest) : live.Error));
+            string got;
+            string why = Updater.Download(live.Latest, out got);
+            Console.WriteLine("  download says: " + (why.Length == 0 ? "accepted -> " + got : why));
+            Check(why.Length == 0 ? (got != null && File.Exists(got)) : why.Contains("not newer"), "the program downloads, and is accepted only when it is newer than this build");
+            if (got != null && File.Exists(got)) File.Delete(got);
+            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(AppPaths.ExePath), AppPaths.AppName + "-update.tmp")), "no half-downloaded file is left behind");
+        }
 
         Console.WriteLine("== BattleNet.GetSavedAccounts ==");
         var list = BattleNet.GetSavedAccounts(Sample);
@@ -230,6 +324,7 @@ internal static class Tests
 
         SecurityTests();
         CleanupTests();
+        NoListTest();
         if (Array.IndexOf(args, "--engine") >= 0) EngineTest();
 
         Console.WriteLine();
@@ -502,6 +597,41 @@ internal static class Tests
     // It walks the saved-session path, the "not remembered" skip and the "no password"
     // skip, then everything it logged is checked for account names.
     // ---------------------------------------------------------------------------------
+    // Battle.net's settings file without any remembered-accounts list (seen on a real PC
+    // with four accounts signed in): the log says so in plain words, and an account with
+    // no saved password is skipped with what to do about it. Nothing is launched.
+    static void NoListTest()
+    {
+        Console.WriteLine("== Launch engine: Battle.net keeps no remembered-accounts list ==");
+        string bnetCfg = AppPaths.BattleNetConfigPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(bnetCfg));
+        string noList = Sample.Replace("        \"SavedAccountNames\": \"alice@example.com,bob@example.com,carol@example.com\",\n", "");
+        Check(BattleNet.GetSavedAccounts(noList) == null, "the sample without the list has no list");
+        File.WriteAllText(bnetCfg, noList);
+
+        var cfg = new AppConfig();
+        cfg.BattleNetExe = "/bin/true";
+        cfg.SkipIfRunning = false; cfg.RestoreOrderWhenDone = true;
+        cfg.Accounts.Add(new Account { Label = "One", Email = "alice@example.com", Method = LoginMethod.SavedSession });
+        cfg.Accounts.Add(new Account { Label = "Two", Email = "bob@example.com", Method = LoginMethod.SavedSession });
+
+        var logger = new Logger(AppPaths.LogPath);
+        logger.StartNewRun();
+        var phases = new List<string>();
+        var engine = new LaunchEngine(cfg, logger, () => false);
+        engine.Progress += (i, p) => { lock (phases) phases.Add(i + ":" + p); };
+        var result = engine.Run(false);
+
+        string log = File.ReadAllText(AppPaths.LogPath);
+        Check(!result.Failed && result.Launched == 0, "nothing was launched and nothing failed");
+        Eq(string.Join(" ", phases.ToArray()), "0:Opening 0:Skipped 1:Opening 1:Skipped", "both accounts are shown as skipped");
+        Check(log.Contains("has no remembered-accounts list"), "the log says Battle.net keeps no list");
+        Check(log.Contains("signed in by typing"), "the log says what happens to saved-session accounts");
+        Check(log.Contains("no password is saved"), "the skip says a password is what is missing");
+        Check(log.IndexOf('@') < 0 && log.IndexOf("example", StringComparison.OrdinalIgnoreCase) < 0, "no account name in the log");
+        Eq(File.ReadAllText(bnetCfg), noList, "Battle.net's settings file was left exactly as it was");
+    }
+
     static void EngineTest()
     {
         Console.WriteLine("== Launch engine: nothing that names an account is logged (takes about a minute) ==");

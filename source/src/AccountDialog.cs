@@ -81,14 +81,14 @@ namespace MultiLauncher
             Controls.Add(cap);
             y += 24;
 
-            _methodSaved = new NavButton("Saved session: no password needed, the most reliable") { Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(32)), Under = Theme.Btn, Framed = true };
-            y += 36;
             _methodTyped = new NavButton("Typed: the email and password are filled in for you") { Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(32)), Under = Theme.Btn, Framed = true };
+            y += 36;
+            _methodSaved = new NavButton("Saved session: no password, if Battle.net remembers the account") { Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(32)), Under = Theme.Btn, Framed = true };
             y += 42;
             _methodSaved.Click += (s, e) => SetMethod(false);
             _methodTyped.Click += (s, e) => SetMethod(true);
-            Controls.Add(_methodSaved);
             Controls.Add(_methodTyped);
+            Controls.Add(_methodSaved);
 
             _hint = Theme.MakeLabel("", Theme.Small, Theme.Dim);
             _hint.Bounds = new Rectangle(S(Pad), S(y), S(WinW - Pad * 2), S(72));
@@ -140,8 +140,9 @@ namespace MultiLauncher
                              "if the wrong email is shown, enters this email, then the password, and ticks \"Keep me " +
                              "logged in\". You still approve any two-factor prompt on your phone.";
             else
-                _hint.Text = "Uses Blizzard's \"Keep me logged in\" token. Sign this account in once with that box " +
-                             "ticked; no password is stored or typed.";
+                _hint.Text = "Uses Blizzard's \"Keep me logged in\" token, and only works while Battle.net itself " +
+                             "remembers this account. If it doesn't, the sign-in is typed when a password is saved " +
+                             "above; with no password the account is skipped.";
         }
 
         private void OnOk(object sender, EventArgs e)

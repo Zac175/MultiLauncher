@@ -84,7 +84,7 @@ namespace MultiLauncher
             _log = new TextBox
             {
                 Bounds = new Rectangle(S(Pad), S(y + 30 + 14), S(WinW - Pad * 2), S(LogH - 14)),
-                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = false, Visible = false
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Visible = false
             };
             Theme.StyleInput(_log);
             _log.Font = Theme.Mono;

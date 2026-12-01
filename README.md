@@ -34,6 +34,26 @@ with Windows 10 and 11.
 
 ---
 
+## Updates
+
+From version 1.1.0 the app looks for a new version each time its window opens.
+If there is one it asks first. Say yes and it downloads the new
+`MultiLauncher.exe`, swaps itself and reopens; your accounts and settings stay
+as they are. Say no and nothing changes.
+
+- **Options > Check for updates** looks right now and tells you the result.
+- Untick **Check for a new version when this window opens** to turn it off.
+- Runs at Windows login and from the desktop shortcut never check.
+- If you have 1.0.0, download 1.1.0 from this page once. It updates itself from
+  then on.
+
+What goes over the internet: the app reads this page's `CHANGELOG.md` from
+GitHub, and downloads the exe from GitHub when you say yes. Nothing is sent.
+A download is only used when its own version details say it is MultiLauncher
+and newer than the one you have.
+
+---
+
 ## Quick start
 
 1. Double-click `MultiLauncher.exe`.
@@ -55,15 +75,7 @@ Changes are saved as you make them. There is no Save button.
 
 ## The two ways to sign in
 
-### Saved session (no password)
-
-MultiLauncher puts the account first in Battle.net's remembered-accounts list and
-opens a new Battle.net window, which signs itself in with Blizzard's own "Keep me
-logged in" token. Nothing is typed and no password is stored.
-
-The account has to have been signed in once with **Keep me logged in** ticked.
-
-### Type email and password (automatic)
+### Type email and password (automatic, the default)
 
 MultiLauncher opens the login window and fills it in. It reads the login page
 through Windows' accessibility layer (the same thing screen readers use), so it
@@ -76,8 +88,23 @@ finds the real fields and links by name:
 
 If you use an authenticator you still approve the prompt on your phone.
 
-A good pattern: use the typed sign-in the first time (it ticks Keep me logged
-in), then switch the account to **Saved session**.
+The typed sign-in does not depend on what Battle.net remembers, so a new account
+starts on it.
+
+### Saved session (no password)
+
+MultiLauncher puts the account first in Battle.net's remembered-accounts list and
+opens a new Battle.net window, which signs itself in with Blizzard's own "Keep me
+logged in" token. Nothing is typed and no password is stored.
+
+This only works while Battle.net itself remembers the account in its own
+settings file, and Battle.net does not always keep that list, even with
+accounts signed in. When an account is not remembered:
+
+- if a password is saved for it, MultiLauncher types the sign-in instead and
+  says so in the log;
+- if no password is saved, the account is skipped, and the log says to enter
+  the password and pick the typed sign-in.
 
 ---
 
@@ -170,7 +197,9 @@ Each row has buttons to move it up or down, edit it, or remove it.
 - **Undo B.net changes** puts Battle.net's own settings file back to an earlier
   copy.
 - **Clean up old versions** removes leftovers from older versions (see below).
-  The version you are running is shown next to it.
+- **Check for updates** looks for a new version now. The version you are running
+  is shown next to it.
+- *Check for a new version when this window opens*: on by default.
 
 **Log**: what the last run did, and a button to open the data folder.
 
@@ -202,6 +231,11 @@ antivirus may have blocked the startup entry: add an exclusion or save again.
 
 **An account asks for a full login now and then.** Blizzard sessions expire.
 Sign in once with Keep me logged in ticked.
+
+**Every account is skipped as "isn't in Battle.net's remembered accounts".** The
+log's top lines say whether Battle.net keeps a remembered list at all. If it
+does not, saved sessions can not work on that PC: edit each account, enter its
+password and pick the typed sign-in.
 
 ---
 
@@ -270,7 +304,9 @@ compiler that targets .NET Framework 4.8, referencing `System.Windows.Forms`,
    shape as the entries there (a `# MultiLauncher 1.2.3: Title` line, the date on
    its own line, then `## Added` / `## Changed` / `## Fixed` lists).
 3. Build, copy `source/dist/MultiLauncher.exe` over the one at the top of the
-   repository, commit and push.
+   repository, commit and push. The changelog and the exe go in the same push:
+   the app reads the first line of `CHANGELOG.md` to learn the newest version,
+   then downloads the exe from the main branch.
 
 There is no release step. The download on https://zacaddons.com/ is the exe
 on the main branch, and the version and its notes are read from `CHANGELOG.md`,

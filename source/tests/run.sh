@@ -39,6 +39,11 @@ END
 RCEOF
   echo 'class P { static void Main() { } }' > "$FIX/old.cs"
   ( cd "$FIX" && "$RC" -O res -i old.rc -o old.res && mcs -out:Battalion.exe -win32res:old.res old.cs )
+  # For the update tests: a program that says it is this app, one version on (9.9.0).
+  sed -e 's/1,0,0,0/9,9,0,0/g' -e 's/"1.0.0.0"/"9.9.0.0"/' -e 's/"Battalion"/"MultiLauncher"/' "$FIX/old.rc" > "$FIX/newer.rc"
+  ( cd "$FIX" && "$RC" -O res -i newer.rc -o newer.res && mcs -out:Newer.exe -win32res:newer.res old.cs )
+  # ...padded past the size an exe must have (a real build is far bigger)
+  head -c 40000 /dev/zero >> "$FIX/Newer.exe"
 fi
 
 # A throwaway HOME, so the engine test's data folder and fake Battle.net config

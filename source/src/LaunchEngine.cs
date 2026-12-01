@@ -154,7 +154,12 @@ namespace MultiLauncher
                 }
                 else
                 {
-                    _log.Log("Note: Battle.net.config has no remembered-accounts list yet.");
+                    _log.Log("Note: Battle.net's settings file has no remembered-accounts list.");
+                    bool anySaved = false;
+                    foreach (var a in _cfg.Accounts) if (a.Method == LoginMethod.SavedSession) anySaved = true;
+                    if (anySaved)
+                        _log.Log("Saved sessions need that list. An account set to a saved session is signed in by typing " +
+                                 "instead when a password is saved for it.");
                 }
 
                 var mi = BattleNet.DetectMultipleInstances(start.Text);
@@ -215,30 +220,37 @@ namespace MultiLauncher
                     // window is up, so later accounts still work and nothing is dropped.
                     List<string> preBlankList = null;
 
-                    if (acct.Method == LoginMethod.SavedSession)
+                    bool wantsSaved = acct.Method == LoginMethod.SavedSession;
+                    bool remembered = wantsSaved && BattleNet.SetFirstAccount(state, acct.Email);
+                    SignInPlan plan = PlanFor(wantsSaved, remembered, acct.PasswordUsable);
+
+                    if (plan == SignInPlan.SkipNotRemembered)
                     {
-                        bool found = BattleNet.SetFirstAccount(state, acct.Email);
-                        if (!found)
-                        {
-                            _log.Log("SKIPPING: {0} isn't in Battle.net's remembered accounts. " +
-                                     "Either sign it in once with \"Keep me logged in\" checked, or switch this " +
-                                     "account to the typed sign-in in the settings.", who);
-                            Tell(i, AccountPhase.Skipped);
-                            continue;
-                        }
+                        _log.Log("SKIPPING: {0} isn't in Battle.net's remembered accounts and no password is saved " +
+                                 "for it. Edit the account, enter its password and pick the typed sign-in.", who);
+                        Tell(i, AccountPhase.Skipped);
+                        continue;
+                    }
+                    if (plan == SignInPlan.SkipNoPassword)
+                    {
+                        _log.Log("SKIPPING: this account uses a typed login but no password is stored " +
+                                 "(or it couldn't be decrypted on this Windows user). Edit it in the settings.");
+                        Tell(i, AccountPhase.Skipped);
+                        continue;
+                    }
+
+                    bool typed = plan != SignInPlan.Saved;
+                    if (plan == SignInPlan.Saved)
+                    {
                         BattleNet.WriteConfig(bnetConfigPath, state);
                         _log.Log("Set as the auto-login account.");
                     }
-                    else // any typed method (TypePassword / TypeEmailPassword)
+                    else
                     {
+                        if (plan == SignInPlan.TypedInstead)
+                            _log.Log("{0} isn't in Battle.net's remembered accounts, so its saved session can't be used. " +
+                                     "A password is saved for it: signing in by typing instead.", who);
                         anyTyped = true;
-                        if (!acct.PasswordUsable)
-                        {
-                            _log.Log("SKIPPING: this account uses a typed login but no password is stored " +
-                                     "(or it couldn't be decrypted on this Windows user). Edit it in the settings.");
-                            Tell(i, AccountPhase.Skipped);
-                            continue;
-                        }
                         // Blank the remembered list so a fresh login window appears (rather than
                         // the instance auto-signing into whoever is first). Remember what it was.
                         preBlankList = BattleNet.GetSavedAccounts(state.Text);
@@ -253,7 +265,6 @@ namespace MultiLauncher
                     // Launch a new instance and wait for its window to appear. For typed
                     // logins we pass Chromium's accessibility flag so the app can read the
                     // login page (find the fields and the Switch-account link) reliably.
-                    bool typed = acct.Method != LoginMethod.SavedSession;
                     var before = BattleNet.GetWindowedLauncherPids();
                     try
                     {
@@ -363,6 +374,19 @@ namespace MultiLauncher
         }
 
         // ---- helpers ----------------------------------------------------------
+
+        /// <summary>How one account gets signed in on this run.</summary>
+        public enum SignInPlan { Saved, Typed, TypedInstead, SkipNotRemembered, SkipNoPassword }
+
+        /// <summary>A saved session only works for an account Battle.net itself remembers.
+        /// One it doesn't remember is typed in when its password is saved, so a list
+        /// Battle.net has dropped doesn't leave every account unopened.</summary>
+        public static SignInPlan PlanFor(bool wantsSaved, bool remembered, bool passwordUsable)
+        {
+            if (!wantsSaved) return passwordUsable ? SignInPlan.Typed : SignInPlan.SkipNoPassword;
+            if (remembered) return SignInPlan.Saved;
+            return passwordUsable ? SignInPlan.TypedInstead : SignInPlan.SkipNotRemembered;
+        }
 
         /// <summary>Put a snapshot of the remembered-accounts list back after we blanked it
         /// for a typed login. No-op if we never blanked (list null/empty).</summary>
