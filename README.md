@@ -326,3 +326,8 @@ The app's name is set in one place: `AppName` in `source/src/AppPaths.cs` (plus
 `NAME` in `build.sh` and the strings in `source/build/app.rc`).
 
 Free to use and modify.
+
+## Credits
+
+The pictures on the buttons are [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons),
+(c) Microsoft Corporation, used under the MIT licence (see `ICONS-LICENSE.txt`).

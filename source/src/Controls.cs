@@ -54,6 +54,7 @@ namespace MultiLauncher
     internal sealed class ActionButton : Painted, IButtonControl
     {
         public bool Primary;
+        public string Icon;                // a picture before the words (a name from Icons), or none
         private bool _default;
 
         public ActionButton(string text, bool primary = false)
@@ -89,7 +90,13 @@ namespace MultiLauncher
             Theme.Fill(e.Graphics, Bounds0, bg);
             Theme.Frame(e.Graphics, Bounds0, Cue || (_default && !Primary && ShowFocusCues) || (Hover && filled) ? Theme.Gold : Theme.Line);
             Color ink = !Enabled ? Theme.Dim : Primary ? Theme.ReadyInk : Theme.Text;
-            Theme.DrawText(e.Graphics, Text, Primary ? Theme.Bold : Theme.Body, Bounds0, ink, false, true);
+            Font font = Primary ? Theme.Bold : Theme.Body;
+            if (!Icons.Has(Icon)) { Theme.DrawText(e.Graphics, Text, font, Bounds0, ink, false, true); return; }
+            // the picture and the words, centred together
+            int pic = Theme.S(16), gap = Theme.S(7), words = Theme.TextWidth(Text, font);
+            int x = Math.Max(Theme.S(6), (Width - pic - gap - words) / 2);
+            Icons.Draw(e.Graphics, Icon, new Rectangle(x, (Height - pic) / 2, pic, pic), ink);
+            Theme.DrawText(e.Graphics, Text, font, new Rectangle(x + pic + gap, 0, Width - x - pic - gap - Theme.S(4), Height), ink);
         }
     }
 
@@ -100,6 +107,7 @@ namespace MultiLauncher
         private bool _selected;
         public Color Under = Theme.Sunk;   // what it sits on
         public bool Framed;                // a line round it even when it is not the chosen one
+        public string Icon;                // a picture before the words (a name from Icons), or none
 
         public NavButton(string text)
         {
@@ -120,8 +128,15 @@ namespace MultiLauncher
             if (_selected) Theme.Frame(e.Graphics, Bounds0, Theme.SelLine);
             else if (Cue) Theme.Frame(e.Graphics, Bounds0, Theme.Gold);
             else if (Framed) Theme.Frame(e.Graphics, Bounds0, Theme.Line);
-            var r = new Rectangle(Theme.S(10), 0, Width - Theme.S(16), Height);
-            Theme.DrawText(e.Graphics, Text, Theme.Body, r, _selected || Hover ? Theme.Text : Theme.Dim);
+            Color ink = _selected || Hover ? Theme.Text : Theme.Dim;
+            int x = Theme.S(10);
+            if (Icons.Has(Icon))
+            {
+                int pic = Theme.S(18);
+                Icons.Draw(e.Graphics, Icon, new Rectangle(x, (Height - pic) / 2, pic, pic), _selected ? Theme.Ready : ink);
+                x += pic + Theme.S(9);
+            }
+            Theme.DrawText(e.Graphics, Text, Theme.Body, new Rectangle(x, 0, Width - x - Theme.S(6), Height), ink);
         }
     }
 
@@ -187,7 +202,7 @@ namespace MultiLauncher
         {
             Theme.Fill(e.Graphics, Bounds0, Hover && Enabled ? Theme.BtnHover : Under);
             if (Cue) Theme.Frame(e.Graphics, Bounds0, Theme.Gold);
-            int s = Theme.S(16);
+            int s = Theme.S(18);
             var box = new Rectangle((Width - s) / 2, (Height - s) / 2, s, s);
             Color c = !Enabled ? Color.FromArgb(90, Theme.Dim) : Hover ? Theme.Text : Theme.Dim;
             Theme.DrawGlyph(e.Graphics, _glyph, box, c);

@@ -332,11 +332,12 @@ namespace MultiLauncher
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
         }
 
-        /// <summary>Draw one of the small pictures, centred in a box. Each is laid out on a
-        /// 16-unit square and scaled to the box.</summary>
+        /// <summary>Draw one of the small pictures, centred in a box (see <see cref="Icons"/>).
+        /// The busy mark is the one drawn here: a ring with a quarter of it turning.</summary>
         public static void DrawGlyph(Graphics g, Glyph kind, Rectangle box, Color c, float turn = 0f)
         {
             if (kind == Glyph.None) return;
+            if (kind != Glyph.Busy) { Icons.Draw(g, GlyphName(kind), box, c); return; }
             int side = Math.Min(box.Width, box.Height);
             float u = side / 16f;
             float ox = box.X + (box.Width - side) / 2f, oy = box.Y + (box.Height - side) / 2f;
@@ -346,57 +347,29 @@ namespace MultiLauncher
             {
                 using (var p = new Pen(c, Math.Max(1.4f, 1.8f * u)))
                 {
-                    p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
-                    switch (kind)
-                    {
-                        case Glyph.Tick:
-                            g.DrawLines(p, Pts(ox, oy, u, 3, 8.5f, 6.2f, 11.7f, 13, 4.6f));
-                            break;
-                        case Glyph.Dash:
-                            g.DrawLines(p, Pts(ox, oy, u, 4.5f, 8, 11.5f, 8));
-                            break;
-                        case Glyph.Bang:
-                            g.DrawLines(p, Pts(ox, oy, u, 8, 3.5f, 8, 9));
-                            g.DrawLines(p, Pts(ox, oy, u, 8, 12.3f, 8, 12.5f));
-                            break;
-                        case Glyph.Up:
-                            p.Width = Math.Max(1.2f, 1.6f * u);
-                            g.DrawLines(p, Pts(ox, oy, u, 4, 10, 8, 6, 12, 10));
-                            break;
-                        case Glyph.Down:
-                            p.Width = Math.Max(1.2f, 1.6f * u);
-                            g.DrawLines(p, Pts(ox, oy, u, 4, 6, 8, 10, 12, 6));
-                            break;
-                        case Glyph.Edit:
-                            p.Width = Math.Max(1.1f, 1.4f * u);
-                            g.DrawPolygon(p, Pts(ox, oy, u, 3, 13, 3.6f, 10.4f, 10.6f, 3.4f, 12.6f, 5.4f, 5.6f, 12.4f));
-                            g.DrawLines(p, Pts(ox, oy, u, 9.4f, 4.6f, 11.4f, 6.6f));
-                            break;
-                        case Glyph.Remove:
-                            p.Width = Math.Max(1.2f, 1.5f * u);
-                            g.DrawLines(p, Pts(ox, oy, u, 4.5f, 4.5f, 11.5f, 11.5f));
-                            g.DrawLines(p, Pts(ox, oy, u, 11.5f, 4.5f, 4.5f, 11.5f));
-                            break;
-                        case Glyph.Play:
-                            p.Width = Math.Max(1.2f, 1.5f * u);
-                            g.DrawPolygon(p, Pts(ox, oy, u, 5.5f, 3.8f, 12, 8, 5.5f, 12.2f));
-                            break;
-                        case Glyph.Busy:
-                            var ring = new RectangleF(ox + 2.5f * u, oy + 2.5f * u, 11 * u, 11 * u);
-                            using (var faint = new Pen(Color.FromArgb(80, c), p.Width)) g.DrawEllipse(faint, ring);
-                            g.DrawArc(p, ring, turn - 90f, 90f);
-                            break;
-                    }
+                    p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
+                    var ring = new RectangleF(ox + 2.5f * u, oy + 2.5f * u, 11 * u, 11 * u);
+                    using (var faint = new Pen(Color.FromArgb(80, c), p.Width)) g.DrawEllipse(faint, ring);
+                    g.DrawArc(p, ring, turn - 90f, 90f);
                 }
             }
             finally { g.SmoothingMode = old; }
         }
 
-        private static PointF[] Pts(float ox, float oy, float u, params float[] xy)
+        private static string GlyphName(Glyph kind)
         {
-            var pts = new PointF[xy.Length / 2];
-            for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(ox + xy[i * 2] * u, oy + xy[i * 2 + 1] * u);
-            return pts;
+            switch (kind)
+            {
+                case Glyph.Tick: return "tick";
+                case Glyph.Dash: return "dash";
+                case Glyph.Bang: return "warn";
+                case Glyph.Up: return "up";
+                case Glyph.Down: return "down";
+                case Glyph.Edit: return "edit";
+                case Glyph.Remove: return "delete";
+                case Glyph.Play: return "play";
+                default: return null;
+            }
         }
     }
 }

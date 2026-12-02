@@ -1,3 +1,9 @@
+# MultiLauncher 1.4.0: Icons
+2026-12-01
+
+## Added
+- Icons on the buttons, the side list and the account rows.
+
 # MultiLauncher 1.3.0: Your own colours
 2026-12-01
 

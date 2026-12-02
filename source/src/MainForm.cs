@@ -18,6 +18,7 @@ namespace MultiLauncher
         private int _page;          // which section is showing
 
         private static readonly string[] PageNames = { "Accounts", "Timing", "Options", "Look", "Log" };
+        private static readonly string[] PageIcons = { "people", "timer", "settings", "look", "log" };
         private const int LogPage = 4;
         private NavButton[] _nav;
         private Panel[] _pages;
@@ -108,7 +109,7 @@ namespace MultiLauncher
             for (int i = 0; i < PageNames.Length; i++)
             {
                 int at = i;
-                var b = new NavButton(PageNames[i]) { Bounds = new Rectangle(S(10), S(12) + i * S(38), S(SideW - 21), S(34)) };
+                var b = new NavButton(PageNames[i]) { Icon = PageIcons[i], Bounds = new Rectangle(S(10), S(12) + i * S(38), S(SideW - 21), S(34)) };
                 b.Click += (s, e) => ShowPage(at);
                 _nav[i] = b;
                 side.Controls.Add(b);
@@ -135,7 +136,7 @@ namespace MultiLauncher
         {
             var p = new Panel { BackColor = Theme.Ground, Size = new Size(S(PageW), S(WinH)) };
             var t = Theme.MakeLabel(title, Theme.TitleFont, Theme.Title);
-            t.Bounds = new Rectangle(S(Pad - 2), S(14), S(240), S(38));
+            t.Bounds = new Rectangle(S(Pad - 2), S(14), S(180), S(38));
             p.Controls.Add(t);
             if (sub != null)
             {
@@ -147,9 +148,9 @@ namespace MultiLauncher
             return p;
         }
 
-        private static ActionButton Btn(Control parent, string text, int x, int y, int w, int h, AnchorStyles anchor, EventHandler click, bool primary = false)
+        private static ActionButton Btn(Control parent, string text, int x, int y, int w, int h, AnchorStyles anchor, EventHandler click, bool primary = false, string icon = null)
         {
-            var b = new ActionButton(text, primary) { Bounds = new Rectangle(S(x), S(y), S(w), S(h)), Anchor = anchor };
+            var b = new ActionButton(text, primary) { Bounds = new Rectangle(S(x), S(y), S(w), S(h)), Anchor = anchor, Icon = icon };
             b.Click += click;
             parent.Controls.Add(b);
             return b;
@@ -161,8 +162,8 @@ namespace MultiLauncher
             const AnchorStyles lowRight = AnchorStyles.Bottom | AnchorStyles.Right;
             var p = NewPage("Accounts", "Launched top to bottom. The first one stays your default.");
 
-            Btn(p, "Add account", PageW - Pad - 108, 20, 108, 30, topRight, (s, e) => AddAccount());
-            Btn(p, "Import from Battle.net", PageW - Pad - 108 - 8 - 172, 20, 172, 30, topRight, (s, e) => ImportRemembered());
+            Btn(p, "Add account", PageW - Pad - 130, 20, 130, 30, topRight, (s, e) => AddAccount(), false, "person_add");
+            Btn(p, "Import from Battle.net", PageW - Pad - 130 - 8 - 208, 20, 208, 30, topRight, (s, e) => ImportRemembered(), false, "import");
 
             _list = new Panel
             {
@@ -187,8 +188,8 @@ namespace MultiLauncher
             _hideEmails.CheckedChanged += (s, e) => { if (_loading) return; Persist(); RefreshList(); };
             p.Controls.Add(_hideEmails);
 
-            _launch = Btn(p, "Launch all", PageW - Pad - 136, WinH - 50, 136, 34, lowRight, (s, e) => LaunchNow(), true);
-            Btn(p, "Desktop shortcut", PageW - Pad - 136 - 10 - 140, WinH - 50, 140, 34, lowRight, (s, e) => CreateDesktopShortcut());
+            _launch = Btn(p, "Launch all", PageW - Pad - 150, WinH - 50, 150, 34, lowRight, (s, e) => LaunchNow(), true, "play");
+            Btn(p, "Desktop shortcut", PageW - Pad - 150 - 10 - 162, WinH - 50, 162, 34, lowRight, (s, e) => CreateDesktopShortcut(), false, "shortcut");
             return p;
         }
 
@@ -254,20 +255,20 @@ namespace MultiLauncher
             Caption(p, 62, "Battle.net location");
             _exePath = new TextBox
             {
-                Bounds = new Rectangle(S(Pad), S(84), S(PageW - Pad * 2 - 84 - 8 - 108 - 8), S(26)),
+                Bounds = new Rectangle(S(Pad), S(84), S(PageW - Pad * 2 - 104 - 8 - 130 - 8), S(26)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             Theme.StyleInput(_exePath);
             _exePath.Leave += (s, e) => Persist();
             p.Controls.Add(_exePath);
-            Btn(p, "Browse", PageW - Pad - 108 - 8 - 84, 83, 84, 28, topRight, (s, e) => BrowseExe());
-            Btn(p, "Auto-detect", PageW - Pad - 108, 83, 108, 28, topRight, (s, e) =>
+            Btn(p, "Browse", PageW - Pad - 130 - 8 - 104, 83, 104, 28, topRight, (s, e) => BrowseExe(), false, "folder");
+            Btn(p, "Auto-detect", PageW - Pad - 130, 83, 130, 28, topRight, (s, e) =>
             {
                 string f = BattleNet.FindBattleNetExe();
                 if (f != null) { _exePath.Text = f; Persist(); }
                 else MessageBox.Show(this, "Couldn't find Battle.net.exe automatically. Use Browse to point at it.",
                     AppPaths.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            });
+            }, false, "search");
 
             Caption(p, 132, "When it launches");
             _closeExisting = Tick(p, 154, "Close open launchers before starting");
@@ -277,15 +278,15 @@ namespace MultiLauncher
             _bgInput = Tick(p, 266, "Fast mode: sign in without bringing windows to the front, all at once");
 
             Caption(p, 312, "Battle.net");
-            Btn(p, "Open Battle.net", Pad, 334, 132, 30, topLeft, (s, e) => OpenBattleNet());
-            Btn(p, "Multiple windows help", Pad + 132 + 8, 334, 168, 30, topLeft, (s, e) => ShowMultiHelp());
-            Btn(p, "Undo B.net changes", Pad + 132 + 8 + 168 + 8, 334, 156, 30, topLeft, (s, e) => RestoreBattleNetConfig());
+            Btn(p, "Open Battle.net", Pad, 334, 154, 30, topLeft, (s, e) => OpenBattleNet(), false, "open");
+            Btn(p, "Multiple windows help", Pad + 154 + 8, 334, 190, 30, topLeft, (s, e) => ShowMultiHelp(), false, "help");
+            Btn(p, "Undo B.net changes", Pad + 154 + 8 + 190 + 8, 334, 178, 30, topLeft, (s, e) => RestoreBattleNetConfig(), false, "undo");
 
             Caption(p, 386, "This app");
-            Btn(p, "Clean up old versions", Pad, 408, 176, 30, topLeft, (s, e) => OfferCleanup(true));
-            _updateBtn = Btn(p, "Check for updates", Pad + 176 + 8, 408, 152, 30, topLeft, (s, e) => CheckForUpdates(true));
+            Btn(p, "Clean up old versions", Pad, 408, 198, 30, topLeft, (s, e) => OfferCleanup(true), false, "clean");
+            _updateBtn = Btn(p, "Check for updates", Pad + 198 + 8, 408, 174, 30, topLeft, (s, e) => CheckForUpdates(true), false, "update");
             _updateNote = Theme.MakeLabel("Version " + AppPaths.Version, Theme.Body, Theme.Dim);
-            _updateNote.Bounds = new Rectangle(S(Pad + 176 + 8 + 152 + 14), S(412), S(PageW - Pad * 2 - 176 - 8 - 152 - 14), S(22));
+            _updateNote.Bounds = new Rectangle(S(Pad + 198 + 8 + 174 + 14), S(412), S(PageW - Pad * 2 - 198 - 8 - 174 - 14), S(22));
             _updateNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(_updateNote);
             _checkUpdates = Tick(p, 446, "Check for a new version when this window opens");
@@ -299,8 +300,8 @@ namespace MultiLauncher
             var p = NewPage("Look", "Dark or light, and any colour you want different.");
 
             Caption(p, 94, "Windows");
-            _dark = new NavButton("Dark") { Bounds = new Rectangle(S(Pad), S(116), S(96), S(30)), Under = Theme.Btn, Framed = true };
-            _light = new NavButton("Light") { Bounds = new Rectangle(S(Pad + 96 + 6), S(116), S(96), S(30)), Under = Theme.Btn, Framed = true };
+            _dark = new NavButton("Dark") { Bounds = new Rectangle(S(Pad), S(116), S(104), S(30)), Under = Theme.Btn, Framed = true, Icon = "moon" };
+            _light = new NavButton("Light") { Bounds = new Rectangle(S(Pad + 104 + 6), S(116), S(104), S(30)), Under = Theme.Btn, Framed = true, Icon = "sun" };
             _dark.Click += (s, e) => SetLook(false);
             _light.Click += (s, e) => SetLook(true);
             p.Controls.Add(_dark);
@@ -325,10 +326,10 @@ namespace MultiLauncher
             }
 
             int by = 192 + rows * 32 + 12;
-            _stockColours = Btn(p, "Back to the look's own colours", Pad, by, 232, 30, topLeft, (s, e) => StockColours());
+            _stockColours = Btn(p, "Back to the look's own colours", Pad, by, 254, 30, topLeft, (s, e) => StockColours(), false, "reset");
             _stockColours.Enabled = any;
             var note = Theme.MakeLabel("Dark and Light each keep their own.", Theme.Small, Theme.Dim);
-            note.Bounds = new Rectangle(S(Pad + 232 + 14), S(by + 4), S(PageW - Pad * 2 - 232 - 14), S(22));
+            note.Bounds = new Rectangle(S(Pad + 254 + 14), S(by + 4), S(PageW - Pad * 2 - 254 - 14), S(22));
             p.Controls.Add(note);
             return p;
         }
@@ -373,9 +374,9 @@ namespace MultiLauncher
             Theme.StyleInput(_logBox);
             _logBox.Font = Theme.Mono;
             p.Controls.Add(_logBox);
-            Btn(p, "Open data / log folder", Pad, WinH - 50, 176, 34, lowLeft,
-                (s, e) => { try { Process.Start("explorer.exe", "\"" + AppPaths.DataDir + "\""); } catch { } });
-            Btn(p, "Refresh", Pad + 176 + 10, WinH - 50, 92, 34, lowLeft, (s, e) => LoadLog());
+            Btn(p, "Open data / log folder", Pad, WinH - 50, 198, 34, lowLeft,
+                (s, e) => { try { Process.Start("explorer.exe", "\"" + AppPaths.DataDir + "\""); } catch { } }, false, "folder");
+            Btn(p, "Refresh", Pad + 198 + 10, WinH - 50, 110, 34, lowLeft, (s, e) => LoadLog(), false, "refresh");
             return p;
         }
 
