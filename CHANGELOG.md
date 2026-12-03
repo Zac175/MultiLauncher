@@ -1,3 +1,14 @@
+# MultiLauncher 1.5.0: Minimize and close
+2026-12-02
+
+## Added
+- While an account's Battle.net window is open, its row says so (open, minimized or in the tray) and has buttons to minimize it, bring it back or close it. The games keep running.
+- Two buttons at the bottom minimize, bring back or close every Battle.net window at once.
+- Hints on the buttons when you hover them.
+
+## Changed
+- Sharper icons, in colour.
+
 # MultiLauncher 1.4.0: Icons
 2026-12-01
 

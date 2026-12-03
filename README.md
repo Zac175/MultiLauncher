@@ -176,6 +176,10 @@ The window has four sections, listed on the left.
 **Accounts**: launched top to bottom. The first one is your default afterwards.
 Each row has buttons to move it up or down, edit it, or remove it.
 *Hide emails* is at the bottom.
+While an account's Battle.net window is open (launched by this app), its row
+says so and has two more buttons: minimize / bring back, and close. The two
+buttons at the bottom do the same for every Battle.net window at once. They
+act on the Battle.net windows only: your games keep running.
 
 **Timing**
 

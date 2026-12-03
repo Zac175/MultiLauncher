@@ -92,11 +92,15 @@ namespace MultiLauncher
             Color ink = !Enabled ? Theme.Dim : Primary ? Theme.ReadyInk : Theme.Text;
             Font font = Primary ? Theme.Bold : Theme.Body;
             if (!Icons.Has(Icon)) { Theme.DrawText(e.Graphics, Text, font, Bounds0, ink, false, true); return; }
-            // the picture and the words, centred together
-            int pic = Theme.S(16), gap = Theme.S(7), words = Theme.TextWidth(Text, font);
+            // the picture and the words, centred together (a button with no words: the picture alone)
+            bool bare = string.IsNullOrEmpty(Text);
+            int pic = Theme.S(20), gap = bare ? 0 : Theme.S(7), words = bare ? 0 : Theme.TextWidth(Text, font);
             int x = Math.Max(Theme.S(6), (Width - pic - gap - words) / 2);
-            Icons.Draw(e.Graphics, Icon, new Rectangle(x, (Height - pic) / 2, pic, pic), ink);
-            Theme.DrawText(e.Graphics, Text, font, new Rectangle(x + pic + gap, 0, Width - x - pic - gap - Theme.S(4), Height), ink);
+            var box = new Rectangle(x, (Height - pic) / 2, pic, pic);
+            // (on the green main button the picture is one colour, the writing's; elsewhere its own)
+            if (filled) Icons.Draw(e.Graphics, Icon, box, ink);
+            else Icons.DrawOwn(e.Graphics, Icon, box, ink, Enabled ? 1f : 0.4f);
+            if (!bare) Theme.DrawText(e.Graphics, Text, font, new Rectangle(x + pic + gap, 0, Width - x - pic - gap - Theme.S(4), Height), ink);
         }
     }
 
@@ -132,9 +136,9 @@ namespace MultiLauncher
             int x = Theme.S(10);
             if (Icons.Has(Icon))
             {
-                int pic = Theme.S(18);
-                Icons.Draw(e.Graphics, Icon, new Rectangle(x, (Height - pic) / 2, pic, pic), _selected ? Theme.Ready : ink);
-                x += pic + Theme.S(9);
+                int pic = Theme.S(22);
+                Icons.DrawOwn(e.Graphics, Icon, new Rectangle(x, (Height - pic) / 2, pic, pic), ink, _selected || Hover ? 1f : 0.85f);
+                x += pic + Theme.S(8);
             }
             Theme.DrawText(e.Graphics, Text, Theme.Body, new Rectangle(x, 0, Width - x - Theme.S(6), Height), ink);
         }
@@ -187,13 +191,17 @@ namespace MultiLauncher
     /// <summary>A small button that is just a picture (move up, edit, ...).</summary>
     internal sealed class IconButton : Painted
     {
-        private readonly Glyph _glyph;
+        private Glyph _glyph;
+        /// <summary>The picture (it can change: minimize becomes bring back).</summary>
+        public Glyph Glyph { get { return _glyph; } set { if (_glyph != value) { _glyph = value; Invalidate(); } } }
+        public void SetName(string name) { AccessibleName = name; Theme.Tip(this, name); }
         public Color Under = Theme.Raised;
 
         public IconButton(Glyph glyph, string name)
         {
             _glyph = glyph;
             AccessibleName = name;
+            Theme.Tip(this, name);
             AccessibleRole = AccessibleRole.PushButton;
             Size = new Size(Theme.S(28), Theme.S(28));
         }
@@ -202,10 +210,9 @@ namespace MultiLauncher
         {
             Theme.Fill(e.Graphics, Bounds0, Hover && Enabled ? Theme.BtnHover : Under);
             if (Cue) Theme.Frame(e.Graphics, Bounds0, Theme.Gold);
-            int s = Theme.S(18);
+            int s = Theme.S(20);
             var box = new Rectangle((Width - s) / 2, (Height - s) / 2, s, s);
-            Color c = !Enabled ? Color.FromArgb(90, Theme.Dim) : Hover ? Theme.Text : Theme.Dim;
-            Theme.DrawGlyph(e.Graphics, _glyph, box, c);
+            Theme.DrawGlyphOwn(e.Graphics, _glyph, box, Hover ? Theme.Text : Theme.Dim, !Enabled ? 0.3f : Hover ? 1f : 0.88f);
         }
     }
 
@@ -217,9 +224,31 @@ namespace MultiLauncher
         public string Label = "", Mail = "", Method = "";
         /// <summary>Left out of "Launch all": drawn with a "By hand" chip.</summary>
         public bool Manual;
-        public event Action<int> MoveUp, MoveDown, Edit, Remove, Launch;
+        public event Action<int> MoveUp, MoveDown, Edit, Remove, Launch, Minimize, Shut;
 
-        private readonly IconButton _up, _down, _edit, _remove, _play;
+        private readonly IconButton _up, _down, _edit, _remove, _play, _min, _shut;
+        private RunState _state = RunState.None;
+
+        /// <summary>Whether this account's Battle.net window is open right now. While it is,
+        /// the row shows it and has two more buttons: minimize (or bring back) and close.</summary>
+        public RunState State
+        {
+            get { return _state; }
+            set
+            {
+                if (_state == value) return;
+                _state = value;
+                bool open = value != RunState.None;
+                _min.Visible = open; _shut.Visible = open;
+                _min.Enabled = value == RunState.Open || value == RunState.Minimized;
+                _min.Glyph = value == RunState.Minimized ? Glyph.Restore : Glyph.Minimize;
+                _min.SetName(value == RunState.Minimized ? "Bring this account's Battle.net window back" : "Minimize this account's Battle.net window");
+                PerformLayout();
+                Invalidate();
+            }
+        }
+
+        private int ButtonCount { get { return _state == RunState.None ? 5 : 7; } }
 
         public AccountRow(int index, int count)
         {
@@ -231,12 +260,16 @@ namespace MultiLauncher
             _edit = new IconButton(Glyph.Edit, "Edit account");
             _remove = new IconButton(Glyph.Remove, "Remove account");
             _play = new IconButton(Glyph.Play, "Launch this account now");
+            _min = new IconButton(Glyph.Minimize, "Minimize this account's Battle.net window") { Visible = false };
+            _shut = new IconButton(Glyph.Shut, "Close this account's Battle.net window (a game it started keeps running)") { Visible = false };
+            _min.Click += (s, e) => Raise(Minimize);
+            _shut.Click += (s, e) => Raise(Shut);
             _play.Click += (s, e) => Raise(Launch);
             _up.Click += (s, e) => Raise(MoveUp);
             _down.Click += (s, e) => Raise(MoveDown);
             _edit.Click += (s, e) => Raise(Edit);
             _remove.Click += (s, e) => Raise(Remove);
-            Controls.AddRange(new Control[] { _play, _up, _down, _edit, _remove });
+            Controls.AddRange(new Control[] { _min, _shut, _play, _up, _down, _edit, _remove });
             SetStyle(ControlStyles.StandardDoubleClick, true);
         }
 
@@ -248,7 +281,13 @@ namespace MultiLauncher
         {
             base.OnLayout(levent);
             if (_remove == null) return;   // sized before its buttons exist
-            int b = Theme.S(28), x = Width - Theme.S(8) - b * 5, y = (Height - b) / 2;
+            int b = Theme.S(28), x = Width - Theme.S(8) - b * ButtonCount, y = (Height - b) / 2;
+            if (_state != RunState.None)
+            {
+                _min.Location = new Point(x, y);
+                _shut.Location = new Point(x + b, y);
+                x += b * 2;
+            }
             _play.Location = new Point(x, y);
             _up.Location = new Point(x + b, y);
             _down.Location = new Point(x + b * 2, y);
@@ -265,13 +304,26 @@ namespace MultiLauncher
             int pad = Theme.S(14);
             Theme.DrawText(g, (Index + 1).ToString(), Theme.Body, new Rectangle(pad, 0, Theme.S(18), Height), Theme.Dim);
 
-            int buttons = Theme.S(8) + Theme.S(28) * 5;
+            int buttons = Theme.S(8) + Theme.S(28) * ButtonCount;
             int chipW = Theme.TextWidth(Method, Theme.Small) + Theme.S(16), chipH = Theme.S(22);
             var chip = new Rectangle(Width - buttons - Theme.S(12) - chipW, (Height - chipH) / 2, chipW, chipH);
-            Theme.Fill(g, chip, Theme.Ground);
-            Theme.Frame(g, chip, Theme.Line);
-            Theme.DrawText(g, Method, Theme.Small, chip, Theme.Dim, false, true);
-            if (Manual)
+            if (_state != RunState.None)
+            {
+                // its window is open: said in the chip's place, in the "ready" colour
+                string open = _state == RunState.Minimized ? "Minimized" : _state == RunState.Hidden ? "In the tray" : "Open";
+                chipW = Theme.TextWidth(open, Theme.Small) + Theme.S(16);
+                chip = new Rectangle(Width - buttons - Theme.S(12) - chipW, (Height - chipH) / 2, chipW, chipH);
+                Theme.Fill(g, chip, Theme.SelWash);
+                Theme.Frame(g, chip, Theme.SelLine);
+                Theme.DrawText(g, open, Theme.Small, chip, Theme.Ready, false, true);
+            }
+            else
+            {
+                Theme.Fill(g, chip, Theme.Ground);
+                Theme.Frame(g, chip, Theme.Line);
+                Theme.DrawText(g, Method, Theme.Small, chip, Theme.Dim, false, true);
+            }
+            if (Manual && _state == RunState.None)
             {
                 // a second chip left of the first: this one is not part of "Launch all"
                 const string byHand = "By hand";

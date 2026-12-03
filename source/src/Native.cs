@@ -24,6 +24,13 @@ namespace MultiLauncher
 
         private const int SW_RESTORE = 9;
         private const int SW_SHOW = 5;
+        private const int SW_MINIMIZE = 6;
+
+        /// <summary>Minimize a window to the taskbar (nothing happens when it is gone).</summary>
+        public static void Minimize(IntPtr hWnd) { try { if (hWnd != IntPtr.Zero) ShowWindow(hWnd, SW_MINIMIZE); } catch { } }
+        /// <summary>Bring a minimized window back to where it was.</summary>
+        public static void Restore(IntPtr hWnd) { try { if (hWnd != IntPtr.Zero) ShowWindow(hWnd, SW_RESTORE); } catch { } }
+        public static bool IsMinimized(IntPtr hWnd) { try { return hWnd != IntPtr.Zero && IsIconic(hWnd); } catch { return false; } }
 
         /// <summary>True if the given window is currently the foreground window.</summary>
         public static bool IsForeground(IntPtr hWnd)

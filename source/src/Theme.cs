@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace MultiLauncher
 {
     /// <summary>The small pictures the app draws itself (no image files).</summary>
-    internal enum Glyph { None, Tick, Dash, Bang, Up, Down, Edit, Remove, Busy, Play }
+    internal enum Glyph { None, Tick, Dash, Bang, Up, Down, Edit, Remove, Busy, Play, Minimize, Restore, Shut }
 
     /// <summary>
     /// The app's look: flat greys, one-pixel lines, square corners, a gold title, green
@@ -101,6 +101,8 @@ namespace MultiLauncher
                 SelLine = Toward(Ready, Ground, 0.30f);
             }
             if (_own.ContainsKey("Ready") || _own.ContainsKey("Ground")) SelWash = Toward(Ground, Ready, 0.15f);
+
+            Icons.Tint = TintOf;
 
             if (!_ready)
             {
@@ -356,6 +358,54 @@ namespace MultiLauncher
             finally { g.SmoothingMode = old; }
         }
 
+        /// <summary>The same picture in its own colours (see <see cref="Icons.DrawOwn"/>);
+        /// strength below 1 fades it.</summary>
+        public static void DrawGlyphOwn(Graphics g, Glyph kind, Rectangle box, Color ink, float strength)
+        {
+            if (kind == Glyph.None) return;
+            if (kind == Glyph.Busy) { DrawGlyph(g, kind, box, ink); return; }
+            Icons.DrawOwn(g, GlyphName(kind), box, ink, strength);
+        }
+
+        /// <summary>Which of the window's colours an icon's tint name means.</summary>
+        private static Color TintOf(string key)
+        {
+            switch (key)
+            {
+                case "good": return Ready;
+                case "bad": return Bad;
+                case "warn": return Rust;
+                case "accent": return Gold;
+                case "quiet": return Dim;
+                default: return Text;
+            }
+        }
+
+        private static ToolTip _tips;
+        /// <summary>A short note shown when the mouse rests on a control, in the window's colours.</summary>
+        public static void Tip(Control c, string text)
+        {
+            if (c == null) return;
+            if (_tips == null)
+            {
+                _tips = new ToolTip { OwnerDraw = true, InitialDelay = 450, ReshowDelay = 150, AutoPopDelay = 12000 };
+                _tips.Popup += (s, e) =>
+                {
+                    string t = _tips.GetToolTip(e.AssociatedControl) ?? "";
+                    Size sz = TextRenderer.MeasureText(t, Small, new Size(S(360), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                    e.ToolTipSize = new Size(sz.Width + S(14), sz.Height + S(10));
+                };
+                _tips.Draw += (s, e) =>
+                {
+                    Fill(e.Graphics, e.Bounds, Raised);
+                    Frame(e.Graphics, e.Bounds, Line);
+                    var r = e.Bounds; r.Inflate(-S(7), -S(5));
+                    TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, r, Text, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                };
+            }
+            _tips.SetToolTip(c, text ?? "");
+        }
+
         private static string GlyphName(Glyph kind)
         {
             switch (kind)
@@ -368,6 +418,9 @@ namespace MultiLauncher
                 case Glyph.Edit: return "edit";
                 case Glyph.Remove: return "delete";
                 case Glyph.Play: return "play";
+                case Glyph.Minimize: return "minimize";
+                case Glyph.Restore: return "restore";
+                case Glyph.Shut: return "shut";
                 default: return null;
             }
         }

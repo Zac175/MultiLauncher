@@ -27,6 +27,9 @@ namespace MultiLauncher
 
         private Panel _list;
         private ActionButton _launch;
+        private ActionButton _minAll, _closeAll;   // every Battle.net window at once
+        private Timer _runTimer;
+        private bool _runBusy;                     // a look at the Battle.net windows is under way
         private TickBox _hideEmails;
 
         private Stepper _initialDelay, _stagger, _typeDelay;
@@ -68,6 +71,11 @@ namespace MultiLauncher
 
             FormClosing += (s, e) => Persist();
             Shown += (s, e) => OfferCleanup(false);
+            // the rows follow the Battle.net windows as they open, minimize and close
+            _runTimer = new Timer { Interval = 2000 };
+            _runTimer.Tick += (s, e) => { if (Visible && WindowState != FormWindowState.Minimized) RefreshRunning(); };
+            _runTimer.Start();
+            FormClosed += (s, e) => _runTimer.Dispose();
             Shown += (s, e) => { if (_cfg.CheckUpdates) CheckForUpdates(false); };
         }
 
@@ -182,14 +190,23 @@ namespace MultiLauncher
 
             _hideEmails = new TickBox("Hide emails")
             {
-                Bounds = new Rectangle(S(Pad), S(WinH - 45), S(150), S(24)),
+                Bounds = new Rectangle(S(Pad), S(WinH - 45), S(130), S(24)),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left, BackColor = Theme.Ground
             };
             _hideEmails.CheckedChanged += (s, e) => { if (_loading) return; Persist(); RefreshList(); };
             p.Controls.Add(_hideEmails);
 
             _launch = Btn(p, "Launch all", PageW - Pad - 150, WinH - 50, 150, 34, lowRight, (s, e) => LaunchNow(), true, "play");
-            Btn(p, "Desktop shortcut", PageW - Pad - 150 - 10 - 162, WinH - 50, 162, 34, lowRight, (s, e) => CreateDesktopShortcut(), false, "shortcut");
+            int shortcutX = PageW - Pad - 150 - 10 - 162;
+            Btn(p, "Desktop shortcut", shortcutX, WinH - 50, 162, 34, lowRight, (s, e) => CreateDesktopShortcut(), false, "shortcut");
+            // Every Battle.net window at once (they show only while one is open)
+            _closeAll = Btn(p, "", shortcutX - 10 - 36, WinH - 50, 36, 34, lowRight, (s, e) => CloseAllWindows(), false, "shut");
+            _minAll = Btn(p, "", shortcutX - 10 - 36 - 6 - 36, WinH - 50, 36, 34, lowRight, (s, e) => { Running.ToggleAll(); RefreshRunning(); }, false, "minimize");
+            Theme.Tip(_closeAll, "Close every Battle.net window. Games keep running.");
+            Theme.Tip(_minAll, "Minimize every Battle.net window. When they all are, this brings them back.");
+            _closeAll.Visible = false; _minAll.Visible = false;
+            _closeAll.AccessibleName = "Close every Battle.net window";
+            _minAll.AccessibleName = "Minimize every Battle.net window";
             return p;
         }
 
@@ -496,6 +513,8 @@ namespace MultiLauncher
                 row.Edit += EditAccount;
                 row.Remove += RemoveAccount;
                 row.Launch += LaunchOne;
+                row.Minimize += at => { if (at >= 0 && at < _cfg.Accounts.Count) Running.Toggle(_cfg.Accounts[at]); RefreshRunning(); };
+                row.Shut += CloseOne;
                 _list.Controls.Add(row);
             }
 
@@ -512,6 +531,76 @@ namespace MultiLauncher
             int auto = _cfg.AutoAccounts().Count;
             _launch.Text = auto > 0 ? "Launch all " + auto : "Launch all";
             _launch.Enabled = auto > 0;
+            RefreshRunning();
+        }
+
+        /// <summary>Which accounts have their Battle.net window open: each row says so and
+        /// gets its minimize and close buttons; the two "all" buttons show while any Battle.net
+        /// window is open. Looked at when the list is built and every two seconds after. The
+        /// looking (a walk over the Battle.net processes) is done off the window's thread, so
+        /// the window never waits for it.</summary>
+        private void RefreshRunning()
+        {
+            if (_list == null || _list.IsDisposed || _runBusy) return;
+            var accounts = new List<Account>(_cfg.Accounts);
+            _runBusy = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var states = new List<RunState>();
+                bool any = false, allDown = false;
+                try
+                {
+                    foreach (Account a in accounts) states.Add(Running.StateOf(a));
+                    any = Running.OpenCount() > 0;
+                    allDown = any && Running.AllMinimized();
+                }
+                catch { }
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) { _runBusy = false; return; }
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        _runBusy = false;
+                        if (_list == null || _list.IsDisposed) return;
+                        // (the list was changed meanwhile: the next look gets it right)
+                        if (accounts.Count != _cfg.Accounts.Count || states.Count != accounts.Count) return;
+                        foreach (Control c in _list.Controls)
+                        {
+                            var row = c as AccountRow;
+                            if (row == null || row.Index < 0 || row.Index >= states.Count || _cfg.Accounts[row.Index] != accounts[row.Index]) continue;
+                            row.State = states[row.Index];
+                        }
+                        if (_minAll != null)
+                        {
+                            _minAll.Visible = any; _closeAll.Visible = any;
+                            string pic = allDown ? "restore" : "minimize";
+                            if (_minAll.Icon != pic) { _minAll.Icon = pic; _minAll.Invalidate(); }
+                        }
+                    });
+                }
+                catch { _runBusy = false; }
+            });
+        }
+
+        private void CloseOne(int index)
+        {
+            if (index < 0 || index >= _cfg.Accounts.Count) return;
+            Account a = _cfg.Accounts[index];
+            string who = string.IsNullOrEmpty((a.Label ?? "").Trim()) ? "this account" : a.Label.Trim();
+            if (MessageBox.Show(this, "Close the Battle.net window of " + who + "?\n\nA game it started keeps running.", AppPaths.AppName,
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            Running.Close(a);
+            RefreshRunning();
+        }
+
+        private void CloseAllWindows()
+        {
+            int n = Running.OpenCount();
+            if (n == 0) { RefreshRunning(); return; }
+            if (MessageBox.Show(this, "Close " + (n == 1 ? "the Battle.net window" : "all " + n + " Battle.net windows") + "?\n\nGames keep running.", AppPaths.AppName,
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            Running.CloseAll();
+            RefreshRunning();
         }
 
         private void AddAccount()

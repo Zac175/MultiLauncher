@@ -175,6 +175,127 @@ internal static class Tests
         Check(none.AutoAccounts().Count == 0, "every account by hand: Launch all has nothing to open");
     }
 
+    static void RunningTests()
+    {
+        Console.WriteLine("== Minimize and close an account's Battle.net window ==");
+        string dir = Path.Combine(Path.GetTempPath(), "ml-running-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        // a make-believe machine: processes (number -> start time), their windows, which are minimized
+        var procs = new Dictionary<int, long>();
+        var wins = new Dictionary<int, IntPtr>();
+        var down = new HashSet<IntPtr>();
+        var asked = new List<int>(); var killed = new List<int>(); var later = new List<Action>(); var waits = new List<int>();
+        bool closesWhenAsked = true;
+        Running.FilePath = Path.Combine(dir, "running.xml");
+        Running.StartOf = pid => procs.ContainsKey(pid) ? procs[pid] : 0;
+        Running.WindowOf = pid => wins.ContainsKey(pid) && procs.ContainsKey(pid) ? wins[pid] : IntPtr.Zero;
+        Running.Windowed = () => { var l = new List<int>(); foreach (var kv in wins) if (procs.ContainsKey(kv.Key) && kv.Value != IntPtr.Zero) l.Add(kv.Key); l.Sort(); return l; };
+        Running.IsMinimized = w => down.Contains(w);
+        Running.MinimizeWindow = w => down.Add(w);
+        Running.RestoreWindow = w => down.Remove(w);
+        Running.AskToClose = pid => { asked.Add(pid); if (!wins.ContainsKey(pid) || wins[pid] == IntPtr.Zero) return false; if (closesWhenAsked) procs.Remove(pid); return true; };
+        Running.Kill = pid => { killed.Add(pid); procs.Remove(pid); };
+        Running.Later = (ms, what) => { waits.Add(ms); later.Add(what); };
+        Running.Reset();
+        try
+        {
+            var a = new Account { Label = "A", Email = "a@example.com" };
+            var b = new Account { Label = "B", Email = "b@example.com" };
+            var c = new Account { Label = "C", Email = "c@example.com" };
+            Check(Running.PidOf(a) == 0 && Running.StateOf(a) == RunState.None, "nothing noted: no window is known");
+            Check(!Running.Toggle(a) && !Running.Close(a), "...and there is nothing to minimize or close");
+            Check(!File.Exists(Running.FilePath), "...and no file is written");
+
+            procs[100] = 5000; wins[100] = new IntPtr(1);
+            procs[200] = 6000; wins[200] = new IntPtr(2);
+            Running.Note(a, 100);
+            Running.Note(b, 200);
+            Running.Note(c, 999);       // no such process
+            Check(Running.PidOf(a) == 100 && Running.PidOf(b) == 200, "the engine's notes are kept");
+            Check(Running.PidOf(c) == 0, "a process that is not there is not noted");
+            Check(Running.StateOf(a) == RunState.Open, "its window is open");
+            string xml = File.ReadAllText(Running.FilePath);
+            Check(!xml.Contains("example.com"), "the file holds no readable email");
+            Check(xml.Contains("<Pid>100</Pid>"), "...it holds the process");
+
+            Running.Reset();            // the app closed and was opened again
+            Check(Running.PidOf(a) == 100 && Running.PidOf(b) == 200, "the notes are still there after the app is opened again");
+            Check(Running.PidOf(new Account { Email = "A@Example.com " }) == 100, "the same email in other capitals is the same account");
+
+            Check(Running.Toggle(a) && down.Contains(new IntPtr(1)), "minimize: its window goes down");
+            Check(Running.StateOf(a) == RunState.Minimized && Running.StateOf(b) == RunState.Open, "...only its own");
+            Check(Running.Toggle(a) && !down.Contains(new IntPtr(1)), "again: it comes back");
+
+            // closed to the tray: no window
+            wins[200] = IntPtr.Zero;
+            Check(Running.StateOf(b) == RunState.Hidden && !Running.Toggle(b), "no window (in the tray): nothing to minimize");
+            wins[200] = new IntPtr(2);
+
+            // the process is gone, and its number is used again by something that started later
+            procs[100] = 7777;
+            Check(Running.PidOf(a) == 0, "the same number with another start time is not this account's window");
+            Running.Reset();
+            Check(Running.PidOf(a) == 0 && Running.PidOf(b) == 200, "...and the note is gone from the file; the other stays");
+
+            // noting an account again replaces its note; a process belongs to one account
+            procs[300] = 8000; wins[300] = new IntPtr(3);
+            Running.Note(a, 300);
+            Running.Note(b, 300);
+            Check(Running.PidOf(b) == 300 && Running.PidOf(a) == 0, "a process is noted for one account only: the last one told");
+            Running.Note(a, 100);
+            Check(Running.PidOf(a) == 100, "an account noted again has its new window");
+
+            // close: asked first; ended only if still there after the wait
+            asked.Clear(); killed.Clear(); later.Clear(); waits.Clear();
+            Check(Running.Close(a), "close: there is a window to close");
+            Check(asked.Count == 1 && asked[0] == 100 && killed.Count == 0, "it is asked to close, nothing is ended yet");
+            Check(waits.Count == 1 && waits[0] == Running.GraceMs, "the wait is the few seconds");
+            later[0]();
+            Check(killed.Count == 0, "it closed by itself: nothing is ended");
+            Check(Running.PidOf(a) == 0, "...and its row has no window any more");
+
+            closesWhenAsked = false;    // Battle.net set to hide in the tray instead of closing
+            asked.Clear(); killed.Clear(); later.Clear(); waits.Clear();
+            Check(Running.Close(b), "close, on a Battle.net that only hides");
+            Check(procs.ContainsKey(300) && killed.Count == 0, "still there right after asking");
+            later[0]();
+            Check(killed.Count == 1 && killed[0] == 300, "still there after the wait: its process is ended");
+
+            // the number was given to something else during the wait: left alone
+            procs[400] = 9000; wins[400] = new IntPtr(4);
+            Running.Note(c, 400);
+            asked.Clear(); killed.Clear(); later.Clear();
+            Running.Close(c);
+            procs[400] = 9999;
+            later[0]();
+            Check(killed.Count == 0, "a process that is no longer the same one is never ended");
+            procs.Remove(400); wins.Remove(400);
+
+            // all at once (whoever opened them)
+            procs.Clear(); wins.Clear(); down.Clear();
+            procs[1] = 11; wins[1] = new IntPtr(11);
+            procs[2] = 22; wins[2] = new IntPtr(22);
+            procs[3] = 33; wins[3] = IntPtr.Zero;   // a helper with no window
+            Check(Running.OpenCount() == 2, "two Battle.net windows are open");
+            down.Add(new IntPtr(11));
+            Check(!Running.AllMinimized(), "one is still up: not all minimized");
+            Check(Running.ToggleAll() == 2 && down.Count == 2, "minimize all: the one still up goes down, the other stays down");
+            Check(Running.AllMinimized(), "now they all are");
+            Check(Running.ToggleAll() == 2 && down.Count == 0, "all down already: they all come back");
+            closesWhenAsked = true;
+            asked.Clear(); killed.Clear(); later.Clear();
+            Check(Running.CloseAll() == 2 && asked.Count == 2, "close all: both are asked");
+            later[0]();
+            Check(killed.Count == 0 && procs.ContainsKey(3), "they closed by themselves; the one without a window was not touched");
+            Check(Running.OpenCount() == 0 && Running.CloseAll() == 0, "nothing open: nothing to close");
+        }
+        finally
+        {
+            Running.FilePath = null; Running.Reset();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     static void UpdateTests()
     {
         Console.WriteLine("== Updater: versions ==");
@@ -306,6 +427,7 @@ internal static class Tests
 
         PlanTests();
         ManualTests();
+        RunningTests();
         ColourTests();
         UpdateTests();
         // --net: the two real requests (needs the internet; not part of a normal run)

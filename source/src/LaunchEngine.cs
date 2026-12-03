@@ -286,6 +286,7 @@ namespace MultiLauncher
                     {
                         result.Launched++;
                         _claimedPids.Add(newPid);   // so the next account can't adopt this window
+                        Running.Note(acct, newPid); // so its row can minimize or close it later
                         _log.Log("Launcher window is up (pid {0}).", newPid);
                     }
                     else
